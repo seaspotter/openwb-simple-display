@@ -188,6 +188,17 @@ label {
     color: var(--muted);
 }
 
+/* A heading or label with an .info-btn next to it: flex + align-items centers the small
+   round button against the text's actual line box — relying on the button's own
+   vertical-align instead (as an inline-flex element next to small/uppercase text) came
+   out visibly off-center. */
+.panel h2,
+label:has(.info-btn) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
 /* A small (i) next to a heading or label that reveals a .info-box with the longer
    explanation that used to sit inline permanently — most panels only need to show that
    once, not take up space on every visit. */
@@ -195,9 +206,12 @@ label {
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    flex-shrink: 0;
     width: 16px;
     height: 16px;
-    margin-left: 6px;
+    /* It's a <button> — without this, the generic button rule's margin-top: 12px leaks
+       through, both inflating the flex row's height and pushing this out of center. */
+    margin: 0;
     padding: 0;
     border: 1px solid var(--border);
     border-radius: 50%;
@@ -210,7 +224,6 @@ label {
     letter-spacing: normal;
     line-height: 1;
     cursor: pointer;
-    vertical-align: middle;
 }
 
 .info-btn:hover, .info-btn.active {
