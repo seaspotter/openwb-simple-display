@@ -359,7 +359,7 @@ void ShowStatusScreen(uint8_t chargepoint_count) {
 
     lv_screen_load(screen);
 
-    if (g_refresh_timer != nullptr) lv_timer_del(g_refresh_timer);
+    StopRefreshTimer();
     g_refresh_timer = lv_timer_create(RefreshTick, kRefreshIntervalMs, nullptr);
 
     // Deleted last, after the new screen is active: frees the previous screen's whole
@@ -370,6 +370,12 @@ void ShowStatusScreen(uint8_t chargepoint_count) {
 
 lv_obj_t* DebugGetFirstChargepointCard() {
     return g_chargepoint_cards.empty() ? nullptr : g_chargepoint_cards[0];
+}
+
+void StopRefreshTimer() {
+    if (g_refresh_timer == nullptr) return;
+    lv_timer_del(g_refresh_timer);
+    g_refresh_timer = nullptr;
 }
 
 } // namespace screens

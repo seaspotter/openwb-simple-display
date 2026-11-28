@@ -113,7 +113,8 @@ lv_obj_t* CreateStatusBar(lv_obj_t* parent) {
     lv_obj_set_style_text_font(bar_widgets->time_label, &font_sans_14, LV_PART_MAIN);
     lv_obj_set_style_text_color(bar_widgets->time_label, colors.text, LV_PART_MAIN);
 
-    lv_obj_t* icons_row = CreateGroupRow(bar, LV_FLEX_ALIGN_START, 8);
+    // Wider than this row strictly needs visually — see kIconRowGap's comment.
+    lv_obj_t* icons_row = CreateGroupRow(bar, LV_FLEX_ALIGN_START, kIconRowGap);
 
     bar_widgets->issue_icon = CreateIconLabel(icons_row, icon::Glyph::kAlertTriangle, colors.warning,
                                                &font_icons_24);
@@ -130,6 +131,12 @@ lv_obj_t* CreateStatusBar(lv_obj_t* parent) {
                                                &font_icons_24);
     lv_obj_add_flag(settings_icon, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_pad_all(settings_icon, 2, LV_PART_MAIN);
+    // This sits right in the top-right corner of the screen — the single least accurate
+    // spot on a capacitive panel (weaker signal/edge effects near the sensing grid's
+    // border), and the one place in this UI a touch is most likely to land just outside
+    // a tight hit-box. See kIconClickAreaPad/kIconRowGap's comment for why these two are
+    // paired constants rather than independent numbers.
+    lv_obj_set_ext_click_area(settings_icon, kIconClickAreaPad);
     lv_obj_add_event_cb(settings_icon, OnSettingsTapped, LV_EVENT_CLICKED, nullptr);
 
     Refresh(bar_widgets); // not just on the first timer tick, to avoid a stale placeholder

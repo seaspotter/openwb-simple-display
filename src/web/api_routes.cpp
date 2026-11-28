@@ -295,6 +295,14 @@ void HandleWifiReset(AsyncWebServerRequest* request) {
     net::ResetAndReprovision();
 }
 
+void HandleTouchCalibrateStart(AsyncWebServerRequest* request) {
+    if (!CheckAuth(request)) return;
+    // Consumed by the UI task (lvgl_port.cpp), which shows the on-device wizard — this
+    // request doesn't itself touch LVGL at all, since it runs on the net task.
+    state::State().RequestTouchCalibration();
+    request->send(200, "application/json", "{\"success\":true}");
+}
+
 void HandleResetSettings(AsyncWebServerRequest* request) {
     if (!CheckAuth(request)) return;
     config::Store().ResetSettingsPreservingConnection();
@@ -384,6 +392,7 @@ void RegisterApiRoutes(AsyncWebServer& server) {
     server.on("/api/mqtt/discover", HTTP_POST, HandleMqttDiscoverStart);
     server.on("/api/mqtt/discover/progress", HTTP_GET, HandleMqttDiscoverProgress);
     server.on("/api/wifi/reset", HTTP_POST, HandleWifiReset);
+    server.on("/api/touch/calibrate/start", HTTP_POST, HandleTouchCalibrateStart);
     server.on("/api/config/reset", HTTP_POST, HandleResetSettings);
     server.on("/api/restart", HTTP_POST, HandleRestart);
 

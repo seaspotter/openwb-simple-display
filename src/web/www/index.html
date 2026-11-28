@@ -115,6 +115,13 @@
         <h2>Display</h2>
         <label for="brightness_pct">Helligkeit (%)</label>
         <input id="brightness_pct" type="number" min="10" max="100" />
+        <label for="rotation">Ausrichtung</label>
+        <select id="rotation">
+          <option value="0">Normal</option>
+          <option value="90">90° (im Uhrzeigersinn)</option>
+          <option value="180">180° (auf dem Kopf)</option>
+          <option value="270">270°</option>
+        </select>
         <label for="screen_timeout_s">Bildschirm-Timeout (Sekunden, 0 = nie)</label>
         <input id="screen_timeout_s" type="number" min="0" />
         <label for="sleep_schedule_enabled">Display zeitgesteuert abschalten</label>
@@ -162,6 +169,11 @@
         </div>
         <p><small>Wechselt live, ohne Neustart. Sonnenauf-/untergang wird für die Mitte
           Deutschlands berechnet.</small></p>
+        <label>Touchscreen</label>
+        <button class="secondary" id="calibrate-touch-btn">Touch kalibrieren</button>
+        <div id="touch-calibrate-status"></div>
+        <p><small>Nötig nur, wenn Tippen daneben trifft. Am Display erscheinen zwei
+          Punkte zum Antippen, nacheinander oben links und unten rechts.</small></p>
       </section>
     </div>
   </div>

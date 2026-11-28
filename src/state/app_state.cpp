@@ -107,6 +107,20 @@ void AppState::GetIpAddress(char* out, size_t out_size) const {
     UNLOCK(&lock_);
 }
 
+void AppState::RequestTouchCalibration() {
+    LOCK(&lock_);
+    touch_calibration_requested_ = true;
+    UNLOCK(&lock_);
+}
+
+bool AppState::TakeTouchCalibrationRequest() {
+    LOCK(&lock_);
+    bool requested = touch_calibration_requested_;
+    touch_calibration_requested_ = false;
+    UNLOCK(&lock_);
+    return requested;
+}
+
 void AppState::SetPendingBrightnessSave(uint8_t percent, uint32_t now_ms) {
     LOCK(&lock_);
     pending_brightness_percent_ = percent;

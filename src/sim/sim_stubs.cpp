@@ -1,8 +1,10 @@
 // Host-only stand-ins for the board::/net::/ota:: functions the UI calls, so
 // sim_screenshot/sim_interactive can link without ESP-only dependencies.
+#include <cstdint>
 #include <cstdio>
 
 #include "board/display_driver.h"
+#include "board/touch_driver.h"
 #include "net/net_task.h"
 #include "net/wifi_manager.h"
 #include "ota/ota_manager.h"
@@ -12,6 +14,16 @@ namespace board {
 void SetBacklight(uint8_t percent) {
     std::printf("[sim] backlight -> %u%%\n", percent);
 }
+
+// Real touch calibration has no equivalent input source on a host build (sim_interactive's
+// mouse-as-touch goes through LVGL's own SDL indev, not this project's GT911 wrapper), so
+// these are no-ops — screen_touch_calibration.cpp still renders its first step fine for
+// the screenshot tool; it just never receives a (simulated) tap.
+void SetTouchRotation(uint16_t /*rotation_degrees*/) {}
+void ApplyTouchCalibration(float /*scale_x*/, float /*offset_x*/, float /*scale_y*/, float /*offset_y*/) {}
+void BeginTouchCalibration() {}
+void EndTouchCalibration() {}
+bool PollRawTouchPress(int32_t* /*out_x*/, int32_t* /*out_y*/) { return false; }
 
 } // namespace board
 

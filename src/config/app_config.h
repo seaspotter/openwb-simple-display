@@ -12,7 +12,7 @@ namespace config {
 // Load() reads the overlapping byte prefix regardless, so a field add/remove still
 // requires fields to only ever be appended at the end of this struct, never reordered
 // or resized, or older devices' saved bytes would land in the wrong field on upgrade.
-inline constexpr uint8_t kCurrentSchemaVersion = 6; // v6: added the sleep_schedule_* fields
+inline constexpr uint8_t kCurrentSchemaVersion = 7; // v7: added the touch_scale_*/touch_offset_* fields
 
 enum class DarkModeSchedule : uint8_t {
     kManual = 0,       // "Darstellung" dropdown is the only thing that sets dark_mode
@@ -81,6 +81,18 @@ struct AppConfig {
     uint8_t sleep_start_min = 0;
     uint8_t wake_start_hour = 6;
     uint8_t wake_start_min = 0;
+
+    // Linear correction applied to raw touch-controller coordinates, in the panel's own
+    // native (pre-rotation) coordinate space: calibrated = raw * scale + offset, clamped
+    // to the panel's resolution. Identity (1, 0) until the person runs the calibration
+    // wizard (web UI or on-device Settings screen — see screen_touch_calibration.cpp),
+    // which corrects for a touch digitizer that's physically bonded slightly offset (or,
+    // less commonly, scaled) relative to the LCD panel beneath it — a per-unit assembly
+    // tolerance, not something a single firmware default could account for.
+    float touch_scale_x = 1.0f;
+    float touch_offset_x = 0.0f;
+    float touch_scale_y = 1.0f;
+    float touch_offset_y = 0.0f;
 };
 
 } // namespace config

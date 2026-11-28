@@ -6,6 +6,7 @@
 #include "board/display_driver.h"
 #include "config/config_store.h"
 #include "ota/ota_manager.h"
+#include "screen_touch_calibration.h"
 #include "state/app_state.h"
 #include "ui/theme/fonts/fonts.h"
 #include "ui/theme/theme_colors.h"
@@ -61,6 +62,18 @@ void OnBrightnessStateDeleted(lv_event_t* e) {
 
 void OnResetWifiTapped(lv_event_t* /*e*/) { ui::ShowWifiResetPrompt(); }
 
+// Launching calibration from here deletes the active screen (Settings) itself, but the
+// Status screen underneath it — the one `previous_screen` points at, same as back_btn's
+// own target below — is a separate object Settings never deleted (it's designed to
+// return to it unchanged on Back). Without freeing it here too, it'd become unreachable
+// forever: ShowTouchCalibrationScreen() first (which stops its refresh timer, as part of
+// swapping away from Settings — see its own comment), only then is deleting it safe.
+void OnCalibrateTouchTapped(lv_event_t* e) {
+    lv_obj_t* status_screen = static_cast<lv_obj_t*>(lv_event_get_user_data(e));
+    ShowTouchCalibrationScreen();
+    if (status_screen != nullptr) lv_obj_del(status_screen);
+}
+
 // Quartz card: panel style, column flex, a small muted heading as the first child.
 lv_obj_t* CreateCard(lv_obj_t* parent, const char* heading, const theme::Palette& colors) {
     lv_obj_t* card = lv_obj_create(parent);
@@ -114,6 +127,7 @@ void ShowSettingsScreen() {
     lv_obj_t* back_btn = lv_button_create(header_row);
     lv_obj_add_style(back_btn, theme::FlatButtonStyle(), LV_PART_MAIN);
     lv_label_set_text(lv_label_create(back_btn), "< Zurück");
+    lv_obj_set_ext_click_area(back_btn, 12);
     lv_obj_add_event_cb(back_btn, OnBackTapped, LV_EVENT_CLICKED, previous_screen);
 
     lv_obj_t* title_label = lv_label_create(header_row);
@@ -131,6 +145,7 @@ void ShowSettingsScreen() {
     lv_obj_add_style(minus_btn, theme::FlatButtonStyle(), LV_PART_MAIN);
     lv_obj_set_user_data(minus_btn, reinterpret_cast<void*>(-1));
     lv_label_set_text(lv_label_create(minus_btn), "-");
+    lv_obj_set_ext_click_area(minus_btn, 12);
     lv_obj_add_event_cb(minus_btn, OnBrightnessStep, LV_EVENT_CLICKED, brightness_state);
 
     brightness_state->value_label = lv_label_create(stepper_group);
@@ -141,7 +156,14 @@ void ShowSettingsScreen() {
     lv_obj_add_style(plus_btn, theme::FlatButtonStyle(), LV_PART_MAIN);
     lv_obj_set_user_data(plus_btn, reinterpret_cast<void*>(1));
     lv_label_set_text(lv_label_create(plus_btn), "+");
+    lv_obj_set_ext_click_area(plus_btn, 12);
     lv_obj_add_event_cb(plus_btn, OnBrightnessStep, LV_EVENT_CLICKED, brightness_state);
+
+    lv_obj_t* calibrate_btn = lv_button_create(display_card);
+    lv_obj_add_style(calibrate_btn, theme::FlatButtonStyle(), LV_PART_MAIN);
+    lv_label_set_text(lv_label_create(calibrate_btn), "Touch kalibrieren");
+    lv_obj_set_ext_click_area(calibrate_btn, 8);
+    lv_obj_add_event_cb(calibrate_btn, OnCalibrateTouchTapped, LV_EVENT_CLICKED, previous_screen);
 
     // Firmware.
     lv_obj_t* fw_card = CreateCard(screen, "FIRMWARE", colors);
@@ -163,6 +185,7 @@ void ShowSettingsScreen() {
     lv_obj_t* check_update_btn = lv_button_create(fw_card);
     lv_obj_add_style(check_update_btn, theme::FlatButtonStyle(), LV_PART_MAIN);
     lv_label_set_text(lv_label_create(check_update_btn), "Auf Update prüfen");
+    lv_obj_set_ext_click_area(check_update_btn, 8);
     lv_obj_add_event_cb(check_update_btn, OnCheckUpdateTapped, LV_EVENT_CLICKED, nullptr);
 
     g_ota_status_label = lv_label_create(fw_card);
@@ -176,6 +199,7 @@ void ShowSettingsScreen() {
     lv_obj_t* reset_wifi_btn = lv_button_create(wifi_card);
     lv_obj_add_style(reset_wifi_btn, theme::FlatButtonStyle(), LV_PART_MAIN);
     lv_label_set_text(lv_label_create(reset_wifi_btn), "WLAN zurücksetzen");
+    lv_obj_set_ext_click_area(reset_wifi_btn, 8);
     lv_obj_add_event_cb(reset_wifi_btn, OnResetWifiTapped, LV_EVENT_CLICKED, nullptr);
 
     lv_obj_t* wifi_spacer = lv_obj_create(wifi_card);

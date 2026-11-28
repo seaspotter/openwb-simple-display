@@ -1,5 +1,7 @@
 // GT911 touch is initialized together with the display by board::InitDisplay(); this
-// module only adds rotation-aware coordinate handling and touch-timestamp tracking.
+// module adds rotation-aware coordinate handling, touch-timestamp tracking, and a linear
+// per-axis calibration (see screen_touch_calibration.cpp) layered on top of whatever
+// esp32_smartdisplay's own driver reads.
 #pragma once
 
 #include <cstdint>
@@ -8,5 +10,22 @@ namespace board {
 
 // Applies AppConfig::rotation to the registered input device. Call after InitDisplay().
 void SetTouchRotation(uint16_t rotation_degrees);
+
+// Applies a previously-saved calibration (see AppConfig::touch_scale_x etc.) to raw touch
+// reads: calibrated = raw * scale + offset, in the panel's native (pre-rotation)
+// coordinate space. Call once at boot, after SetTouchRotation.
+void ApplyTouchCalibration(float scale_x, float offset_x, float scale_y, float offset_y);
+
+// While calibration mode is active, raw (unscaled, pre-calibration) touch coordinates are
+// both what's delivered to LVGL widgets (so a stale bad calibration can't make the
+// calibration screen itself hard to use) and what PollRawTouchPress reports — the
+// calibration screen only ever reads the latter, not normal LVGL click events, since it
+// doesn't rely on hitting a particular widget.
+void BeginTouchCalibration();
+void EndTouchCalibration();
+
+// Edge-triggered: true at most once per physical press, consuming it. Native
+// touch-controller coordinates — not display/rotation-adjusted.
+bool PollRawTouchPress(int32_t* out_x, int32_t* out_y);
 
 } // namespace board

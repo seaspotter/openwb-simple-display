@@ -16,6 +16,7 @@
 #include "screens/screen_provisioning.h"
 #include "screens/screen_setup_needed.h"
 #include "screens/screen_status.h"
+#include "screens/screen_touch_calibration.h"
 #include "util/logging.h"
 #include "util/sun_times.h"
 
@@ -183,10 +184,25 @@ void LvglTask(void* /*param*/) {
             ApplyScreenTransition(&screen_mode);
         }
 
+        // Only once normal operation is actually showing — a request made before then
+        // (boot/provisioning/needs-setup) would just be clobbered by ApplyScreenTransition
+        // the moment it next runs, so it's simplest to only ever act on it from kStatus.
+        if (screen_mode == ScreenMode::kStatus && state::State().TakeTouchCalibrationRequest()) {
+            screens::ShowTouchCalibrationScreen();
+        }
+
         if (now - last_schedule_check >= kScheduleCheckIntervalMs) {
             last_schedule_check = now;
             in_sleep_window = IsWithinSleepSchedule(config::Store().Get());
-            ApplyDarkModeSchedule(screen_mode);
+            // A scheduled dark/light flip rebuilds the status screen when screen_mode is
+            // kStatus — which stays true the whole time the touch-calibration wizard is
+            // up too, since nothing here tracks that separately. Without this guard, a
+            // transition landing mid-calibration would delete the wizard's screen out
+            // from under its own still-running timer (the same use-after-free class
+            // ShowTouchCalibrationScreen's own StopRefreshTimer call guards against in
+            // the other direction) — skipping it here just delays the theme flip by at
+            // most one more 30s tick, which is inconsequential.
+            if (!screens::IsTouchCalibrationActive()) ApplyDarkModeSchedule(screen_mode);
         }
 
         vTaskDelay(pdMS_TO_TICKS(kTickIntervalMs));
@@ -205,6 +221,7 @@ void Init() {
 
     const config::AppConfig& cfg = config::Store().Get();
     board::SetTouchRotation(cfg.rotation);
+    board::ApplyTouchCalibration(cfg.touch_scale_x, cfg.touch_offset_x, cfg.touch_scale_y, cfg.touch_offset_y);
     board::SetBacklight(cfg.brightness_pct);
     state::State().NoteTouch(millis());
 

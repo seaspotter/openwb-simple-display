@@ -55,6 +55,7 @@ async function loadConfig() {
   document.getElementById("mqtt_use_tls").value = String(cfg.mqtt_use_tls);
   document.getElementById("chargepoint_ids").value = (cfg.chargepoint_ids || []).join(", ");
   document.getElementById("brightness_pct").value = cfg.brightness_pct;
+  document.getElementById("rotation").value = String(cfg.rotation || 0);
   document.getElementById("screen_timeout_s").value = cfg.screen_timeout_s;
   document.getElementById("sleep_schedule_enabled").value = String(cfg.sleep_schedule_enabled);
   document.getElementById("sleep_start").value = toTimeInput(cfg.sleep_start_hour, cfg.sleep_start_min);
@@ -294,6 +295,7 @@ function readSettingsForm() {
     mqtt_use_tls: document.getElementById("mqtt_use_tls").value === "true",
     chargepoint_ids: chargepointIds,
     brightness_pct: parseInt(document.getElementById("brightness_pct").value, 10),
+    rotation: parseInt(document.getElementById("rotation").value, 10),
     screen_timeout_s: parseInt(document.getElementById("screen_timeout_s").value, 10),
     sleep_schedule_enabled: document.getElementById("sleep_schedule_enabled").value === "true",
     ...parseTimeInput("sleep_start", "sleep_start_hour", "sleep_start_min"),
@@ -484,11 +486,22 @@ async function resetWifi() {
   showToast("WLAN wird zurückgesetzt — Display startet neu.");
 }
 
+async function calibrateTouch() {
+  const status = document.getElementById("touch-calibrate-status");
+  const res = await fetch("/api/touch/calibrate/start", { method: "POST" });
+  if (!res.ok) {
+    status.textContent = "Konnte nicht gestartet werden.";
+    return;
+  }
+  status.textContent = "Am Display: nacheinander auf die zwei angezeigten Punkte tippen.";
+}
+
 document.getElementById("save-restart-btn").addEventListener("click", () => saveAndRestart());
 document.getElementById("reset-defaults-btn").addEventListener("click", resetSettingsToDefaults);
 document.getElementById("check-update-btn").addEventListener("click", checkForUpdate);
 document.getElementById("install-update-btn").addEventListener("click", installUpdate);
 document.getElementById("reset-wifi-btn").addEventListener("click", resetWifi);
+document.getElementById("calibrate-touch-btn").addEventListener("click", calibrateTouch);
 document.getElementById("set-pin-btn").addEventListener("click", setWebUiPin);
 document.getElementById("dark_mode_schedule").addEventListener("change", updateScheduleFieldsVisibility);
 document.getElementById("sleep_schedule_enabled").addEventListener("change", updateSleepScheduleFieldsVisibility);

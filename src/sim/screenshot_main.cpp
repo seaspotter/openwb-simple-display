@@ -15,6 +15,7 @@
 #include "ui/screens/screen_settings.h"
 #include "ui/screens/screen_setup_needed.h"
 #include "ui/screens/screen_status.h"
+#include "ui/screens/screen_touch_calibration.h"
 #include "ui/theme/theme_quartz.h"
 #include "ui/wifi_reset_prompt.h"
 
@@ -140,6 +141,16 @@ int main() {
     screens::ShowSettingsScreen();
     Settle();
     WriteBmp((out_dir + "/05_settings_light.bmp").c_str());
+
+    screens::ShowTouchCalibrationScreen();
+    Settle();
+    WriteBmp((out_dir + "/05b_touch_calibration_light.bmp").c_str());
+    // Let the wizard's own step-timeout (kStepTimeoutMs, 25s) and done-display delay
+    // (kDoneDisplayMs, 1.5s) run their course and call its own ReturnToStatus(), instead
+    // of yanking the screen out from under its still-running poll timer with a direct
+    // ShowStatusScreen() call — the exact use-after-free class of bug StopRefreshTimer
+    // exists to prevent elsewhere, just in this module instead.
+    Settle(1700); // 1700 * 16ms > 25000ms + 1500ms, with margin
 
     screens::ShowStatusScreen(1);
     Settle();

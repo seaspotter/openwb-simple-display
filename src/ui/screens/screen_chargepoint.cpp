@@ -182,6 +182,9 @@ lv_obj_t* CreateStepperRow(lv_obj_t* parent, lv_event_cb_t on_step, void* user_d
     lv_obj_add_style(minus_btn, theme::FlatButtonStyle(), LV_PART_MAIN);
     lv_obj_set_user_data(minus_btn, reinterpret_cast<void*>(-1));
     lv_label_set_text(lv_label_create(minus_btn), "-");
+    // A single "-"/"+" glyph with no explicit padding is a small target for a frequently
+    // tapped control (current adjustment) — same fix as the icon-only touch targets.
+    lv_obj_set_ext_click_area(minus_btn, 12);
     lv_obj_add_event_cb(minus_btn, on_step, LV_EVENT_CLICKED, user_data);
 
     *out_value_label = lv_label_create(row);
@@ -191,6 +194,7 @@ lv_obj_t* CreateStepperRow(lv_obj_t* parent, lv_event_cb_t on_step, void* user_d
     lv_obj_add_style(plus_btn, theme::FlatButtonStyle(), LV_PART_MAIN);
     lv_obj_set_user_data(plus_btn, reinterpret_cast<void*>(1));
     lv_label_set_text(lv_label_create(plus_btn), "+");
+    lv_obj_set_ext_click_area(plus_btn, 12);
     lv_obj_add_event_cb(plus_btn, on_step, LV_EVENT_CLICKED, user_data);
 
     return row;
@@ -486,7 +490,8 @@ lv_obj_t* CreateChargepointCard(lv_obj_t* parent, uint8_t chargepoint_id) {
 
     // START, not END: a content-sized flex container with END alignment clips its
     // first child on this LVGL version.
-    lv_obj_t* header_right = widgets::CreateGroupRow(header_row, LV_FLEX_ALIGN_START);
+    // Wider than this row strictly needs visually — see widgets::kIconRowGap's comment.
+    lv_obj_t* header_right = widgets::CreateGroupRow(header_row, LV_FLEX_ALIGN_START, widgets::kIconRowGap);
     widgets->lock_icon_label =
         widgets::CreateIconLabel(header_right, icon::Glyph::kLockOpen, colors.muted, &font_icons_24);
     lv_obj_add_flag(widgets->lock_icon_label, LV_OBJ_FLAG_CLICKABLE);
@@ -494,6 +499,9 @@ lv_obj_t* CreateChargepointCard(lv_obj_t* parent, uint8_t chargepoint_id) {
     lv_obj_set_style_radius(widgets->lock_icon_label, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(widgets->lock_icon_label, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_bg_color(widgets->lock_icon_label, colors.bg, LV_PART_MAIN);
+    // See status_bar.cpp's settings icon for why — same small-icon-near-an-edge class of
+    // touch target, same fix.
+    lv_obj_set_ext_click_area(widgets->lock_icon_label, widgets::kIconClickAreaPad);
     lv_obj_add_event_cb(widgets->lock_icon_label, OnLockToggle, LV_EVENT_CLICKED, widgets);
 
     lv_obj_t* settings_icon_label =
@@ -503,6 +511,7 @@ lv_obj_t* CreateChargepointCard(lv_obj_t* parent, uint8_t chargepoint_id) {
     lv_obj_set_style_radius(settings_icon_label, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(settings_icon_label, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_bg_color(settings_icon_label, colors.bg, LV_PART_MAIN);
+    lv_obj_set_ext_click_area(settings_icon_label, widgets::kIconClickAreaPad);
     lv_obj_add_event_cb(settings_icon_label, OnSettingsTapped, LV_EVENT_CLICKED, widgets);
 
     widgets->state_label = lv_label_create(header_right);

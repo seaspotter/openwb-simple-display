@@ -3,15 +3,93 @@
 #include <Arduino.h>
 #include <lvgl.h>
 
+#include "board_pins.h"
 #include "state/app_state.h"
 
 namespace board {
 namespace {
 
 bool g_touch_event_hooked = false;
+lv_indev_read_cb_t g_original_read_cb = nullptr;
+
+float g_scale_x = 1.0f;
+float g_offset_x = 0.0f;
+float g_scale_y = 1.0f;
+float g_offset_y = 0.0f;
+
+// While true, CalibratedReadCb leaves LVGL's own coordinate untouched (raw) instead of
+// applying g_scale_*/g_offset_* — see touch_driver.h's comment on BeginTouchCalibration.
+bool g_calibration_active = false;
+bool g_raw_was_pressed = false;
+bool g_raw_press_pending = false;
+int32_t g_raw_x = 0;
+int32_t g_raw_y = 0;
+
+// On some units' GT911 panels, a physically continuous press occasionally reads back as
+// momentarily released for a single scan (signal noise, not a real lift) — LVGL sees that
+// as a full press-release-press and aborts whatever gesture/click was in progress,
+// matching the reported "needs several taps before one goes through". Reads are at a
+// 10ms period (see EnsureTouchEventHooked), so a few consecutive released reads are
+// required before a release is trusted and passed on; the ~30ms this delays recognizing
+// a real release by is imperceptible.
+constexpr uint8_t kReleaseDebounceReads = 3;
+uint8_t g_released_streak = 0;
+bool g_have_debounced_point = false;
+lv_point_t g_debounced_point{};
 
 void OnIndevEvent(lv_event_t* /*e*/) {
     state::State().NoteTouch(millis());
+}
+
+// Wraps whatever read_cb esp32_smartdisplay registered for the GT911: records the
+// controller's raw point unconditionally (for PollRawTouchPress), then either leaves the
+// point untouched (calibration mode) or applies the saved linear transform (normal
+// operation), clamped to the panel's resolution so an over/under-shooting calibration
+// can't hand LVGL an out-of-bounds coordinate.
+void CalibratedReadCb(lv_indev_t* indev, lv_indev_data_t* data) {
+    if (g_original_read_cb != nullptr) g_original_read_cb(indev, data);
+
+    // Debounce first, before anything else below sees the result — see
+    // kReleaseDebounceReads's comment.
+    if (data->state == LV_INDEV_STATE_PRESSED) {
+        g_released_streak = 0;
+        g_have_debounced_point = true;
+        g_debounced_point = data->point;
+    } else if (g_have_debounced_point) {
+        ++g_released_streak;
+        if (g_released_streak < kReleaseDebounceReads) {
+            data->state = LV_INDEV_STATE_PRESSED;
+            data->point = g_debounced_point;
+        } else {
+            g_have_debounced_point = false;
+        }
+    }
+
+    bool pressed = data->state == LV_INDEV_STATE_PRESSED;
+    if (pressed) {
+        g_raw_x = data->point.x;
+        g_raw_y = data->point.y;
+        if (!g_raw_was_pressed) g_raw_press_pending = true; // edge-triggered
+    }
+    g_raw_was_pressed = pressed;
+
+    if (g_calibration_active || !pressed) return;
+
+    int32_t x = static_cast<int32_t>(data->point.x * g_scale_x + g_offset_x);
+    int32_t y = static_cast<int32_t>(data->point.y * g_scale_y + g_offset_y);
+    // data->point here is still in the panel's native, pre-rotation coordinate space —
+    // LVGL only applies the rotation swap afterward, once this callback returns — so this
+    // clamps against the panel's fixed native resolution, not
+    // lv_display_get_horizontal/vertical_resolution(), which for a 90/270 rotation would
+    // already be swapped and clamp against the wrong axis.
+    int32_t max_x = board::kLcdWidth - 1;
+    int32_t max_y = board::kLcdHeight - 1;
+    if (x < 0) x = 0;
+    if (x > max_x) x = max_x;
+    if (y < 0) y = 0;
+    if (y > max_y) y = max_y;
+    data->point.x = x;
+    data->point.y = y;
 }
 
 void EnsureTouchEventHooked() {
@@ -25,6 +103,21 @@ void EnsureTouchEventHooked() {
             // our own 5ms render tick — tightening just this timer (not the shared
             // display-refresh one) makes a swipe start following the finger sooner.
             lv_timer_set_period(lv_indev_get_read_timer(indev), 10);
+
+            // LV_INDEV_DEF_SCROLL_LIMIT (lv_conf.h) is only 3px — on a panel whose touch
+            // readings are noisier than that while a finger is held still (reported,
+            // concretely: small buttons needing several attempts to register while a
+            // large swipe works fine every time), that's enough jitter alone to make
+            // LVGL decide a tap is actually a drag/scroll and cancel click detection
+            // partway through. A real swipe moves hundreds of pixels, so widening this
+            // only costs the ability to start a drag from a near-motionless press —
+            // nothing this UI relies on.
+            lv_indev_set_scroll_limit(indev, 20);
+
+            // Layers calibration on top of whatever esp32_smartdisplay registered,
+            // without that library needing to know about it.
+            g_original_read_cb = lv_indev_get_read_cb(indev);
+            lv_indev_set_read_cb(indev, CalibratedReadCb);
         }
     }
     g_touch_event_hooked = true;
@@ -45,6 +138,35 @@ void SetTouchRotation(uint16_t rotation_degrees) {
     }
     lv_display_set_rotation(disp, rotation);
     EnsureTouchEventHooked();
+}
+
+void ApplyTouchCalibration(float scale_x, float offset_x, float scale_y, float offset_y) {
+    g_scale_x = scale_x;
+    g_offset_x = offset_x;
+    g_scale_y = scale_y;
+    g_offset_y = offset_y;
+}
+
+void BeginTouchCalibration() {
+    g_calibration_active = true;
+    // Assumed already pressed, not released: whatever triggered calibration (an
+    // on-device button tap) may still physically be down for another read or two, and
+    // without this, that same continuous touch would read as a fresh press-edge the
+    // instant g_calibration_active flips, registering the button's own location as the
+    // first calibration target before the person has even seen the calibration screen.
+    // Requiring an actual release first means only a deliberate, later tap counts.
+    g_raw_was_pressed = true;
+    g_raw_press_pending = false;
+}
+
+void EndTouchCalibration() { g_calibration_active = false; }
+
+bool PollRawTouchPress(int32_t* out_x, int32_t* out_y) {
+    if (!g_raw_press_pending) return false;
+    g_raw_press_pending = false;
+    *out_x = g_raw_x;
+    *out_y = g_raw_y;
+    return true;
 }
 
 } // namespace board
