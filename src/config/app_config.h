@@ -12,7 +12,7 @@ namespace config {
 // Load() reads the overlapping byte prefix regardless, so a field add/remove still
 // requires fields to only ever be appended at the end of this struct, never reordered
 // or resized, or older devices' saved bytes would land in the wrong field on upgrade.
-inline constexpr uint8_t kCurrentSchemaVersion = 7; // v7: added the touch_scale_*/touch_offset_* fields
+inline constexpr uint8_t kCurrentSchemaVersion = 8; // v8: added touch_calibrated
 
 enum class DarkModeSchedule : uint8_t {
     kManual = 0,       // "Darstellung" dropdown is the only thing that sets dark_mode
@@ -93,6 +93,13 @@ struct AppConfig {
     float touch_offset_x = 0.0f;
     float touch_scale_y = 1.0f;
     float touch_offset_y = 0.0f;
+    // True once the wizard has actually saved a result — distinguishes "never
+    // calibrated" from "calibrated, and it legitimately came out to the identity
+    // transform" (a perfectly-aligned digitizer with no GT911 resolution mismatch to
+    // correct for), which touch_scale_*/touch_offset_* alone can't tell apart. Without
+    // this, board::DetectGt911AutoScale's fallback (lvgl_port.cpp's Init()) would
+    // silently override that legitimate, deliberate identity calibration.
+    bool touch_calibrated = false;
 };
 
 } // namespace config

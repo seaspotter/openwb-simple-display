@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "board/display_driver.h"
+#include "board/gt911_auto_scale.h"
 #include "board/touch_driver.h"
 #include "net/net_task.h"
 #include "net/wifi_manager.h"
@@ -24,6 +25,7 @@ void ApplyTouchCalibration(float /*scale_x*/, float /*offset_x*/, float /*scale_
 void BeginTouchCalibration() {}
 void EndTouchCalibration() {}
 bool PollRawTouchPress(int32_t* /*out_x*/, int32_t* /*out_y*/) { return false; }
+void ApplyCalibrationOrAutoScale(const config::AppConfig& /*cfg*/) {}
 
 } // namespace board
 

@@ -70,7 +70,30 @@ void ConfigStore::Migrate(AppConfig& loaded_config, uint8_t from_version) {
     // A genuinely incompatible change (a field reordered, resized, or removed, not just
     // appended) would need real handling added here instead of just the version bump.
     util::LogInfo(kTag, "config schema upgraded");
-    (void)from_version;
+
+    // v8 appended touch_calibrated, which didn't exist in older stored blobs and so
+    // landed at its struct default (false) even on a device that had already completed
+    // the on-device calibration wizard under the old schema — its real touch_scale_*/
+    // touch_offset_* survived the byte-prefix copy above, just not this new flag meant to
+    // say so. Without this, lvgl_port.cpp's Init() would wrongly take the auto-scale
+    // branch instead of trusting that already-saved manual calibration. Compared against
+    // a fresh default AppConfig rather than hardcoded literals, so this stays correct if
+    // those fields' defaults ever change. Can't perfectly distinguish "never calibrated"
+    // from "calibrated, and it legitimately came out to identity" for pre-v8 data — no
+    // flag was ever stored to tell the two apart — but a false negative here just means
+    // that one upgrading unit falls back to the auto-scale check instead of trusting its
+    // (identical) saved identity calibration, which is harmless.
+    if (from_version < 8) {
+        AppConfig defaults;
+        bool already_calibrated = loaded_config.touch_scale_x != defaults.touch_scale_x ||
+                                   loaded_config.touch_offset_x != defaults.touch_offset_x ||
+                                   loaded_config.touch_scale_y != defaults.touch_scale_y ||
+                                   loaded_config.touch_offset_y != defaults.touch_offset_y;
+        if (already_calibrated) {
+            loaded_config.touch_calibrated = true;
+        }
+    }
+
     loaded_config.schema_version = kCurrentSchemaVersion;
 }
 

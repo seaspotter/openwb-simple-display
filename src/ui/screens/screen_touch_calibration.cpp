@@ -2,6 +2,7 @@
 
 #include <lvgl.h>
 
+#include "board/gt911_auto_scale.h"
 #include "board/touch_driver.h"
 #include "config/config_store.h"
 #include "screen_ota_progress.h"
@@ -40,7 +41,12 @@ void MoveDotTo(int32_t x, int32_t y) {
 // Re-applies whatever's currently saved (including a result just written by this wizard)
 // and restores the rotation that was active before calibration started — the wizard
 // itself always runs at rotation 0 (see ShowTouchCalibrationScreen) regardless of what's
-// configured, so raw taps line up 1:1 with the on-screen target pixels.
+// configured, so raw taps line up 1:1 with the on-screen target pixels. Goes through the
+// same saved-calibration-or-auto-scale branch as boot (see
+// board::ApplyCalibrationOrAutoScale) rather than unconditionally re-applying
+// touch_scale_*/touch_offset_*, since those are meaningless identity defaults on a
+// device that's never completed the wizard — an aborted (timed-out or invalid-tap) run
+// here must restore whichever of the two was actually active before it started.
 void ReturnToStatus() {
     if (g_timer != nullptr) {
         lv_timer_del(g_timer);
@@ -49,7 +55,7 @@ void ReturnToStatus() {
     board::EndTouchCalibration();
     board::SetTouchRotation(g_original_rotation);
     const config::AppConfig& cfg = config::Store().Get();
-    board::ApplyTouchCalibration(cfg.touch_scale_x, cfg.touch_offset_x, cfg.touch_scale_y, cfg.touch_offset_y);
+    board::ApplyCalibrationOrAutoScale(cfg);
 
     // ShowStatusScreen already deletes whatever screen was active (see screen_status.cpp)
     // — deleting the calibration screen again here would be a double-free.
@@ -79,6 +85,7 @@ void FinishWithRawPointB(int32_t raw_bx, int32_t raw_by) {
             c.touch_offset_x = offset_x;
             c.touch_scale_y = scale_y;
             c.touch_offset_y = offset_y;
+            c.touch_calibrated = true;
         });
     }
 

@@ -7,6 +7,7 @@
 
 #include "app_config_build.h"
 #include "board/display_driver.h"
+#include "board/gt911_auto_scale.h"
 #include "board/touch_driver.h"
 #include "config/config_store.h"
 #include "net/wifi_manager.h"
@@ -229,7 +230,11 @@ void Init() {
 
     const config::AppConfig& cfg = config::Store().Get();
     board::SetTouchRotation(cfg.rotation);
-    board::ApplyTouchCalibration(cfg.touch_scale_x, cfg.touch_offset_x, cfg.touch_scale_y, cfg.touch_offset_y);
+
+    // A saved manual calibration (the on-device 2-point wizard) always wins — it also
+    // corrects for this specific unit's real physical digitizer alignment, which the
+    // auto-detected fallback can't know about. See gt911_auto_scale.h for the full story.
+    board::ApplyCalibrationOrAutoScale(cfg);
     board::SetBacklight(cfg.brightness_pct);
     state::State().NoteTouch(millis());
 
