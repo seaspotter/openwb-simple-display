@@ -13,6 +13,7 @@
 #include "ui/screens/screen_chargepoint.h"
 #include "ui/screens/screen_provisioning.h"
 #include "ui/screens/screen_settings.h"
+#include "ui/screens/screen_setup_needed.h"
 #include "ui/screens/screen_status.h"
 #include "ui/theme/theme_quartz.h"
 #include "ui/wifi_reset_prompt.h"
@@ -105,6 +106,10 @@ int main() {
     screens::ShowProvisioningScreen("openwb-simple-display-setup", "12345678");
     Settle();
     WriteBmp((out_dir + "/02_provisioning_light.bmp").c_str());
+
+    screens::ShowSetupNeededScreen("openwb-simple-display", "192.168.1.42");
+    Settle();
+    WriteBmp((out_dir + "/02b_setup_needed_light.bmp").c_str());
 
     screens::ShowStatusScreen(1);
     Settle();

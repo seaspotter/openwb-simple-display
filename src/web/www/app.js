@@ -154,7 +154,10 @@ function renderBrokerResults(brokers) {
     btn.addEventListener("click", () => {
       document.getElementById("mqtt_host").value = btn.dataset.host;
       document.getElementById("mqtt_port").value = btn.dataset.port;
-      showToast(`Host übernommen: ${btn.dataset.host}`);
+      // Saves the whole form, not just the broker fields — same as the main
+      // "Speichern & Neustart" button, just triggered here instead of requiring a
+      // separate click after picking a broker.
+      saveAndRestart("broker-discovery-status");
     });
   });
 }
@@ -306,7 +309,36 @@ function readSettingsForm() {
   return body;
 }
 
-async function saveAndRestart() {
+// Polls the device until it answers again after a restart, then reloads the page so the
+// settings form reflects what's now actually running instead of the stale pre-restart
+// state. `statusElementId`, when given, gets the progress text instead of a toast — used
+// for the broker-pick flow, where that status line is already visible right next to what
+// the person just clicked.
+async function waitForDeviceThenReload(statusElementId) {
+  const statusEl = statusElementId ? document.getElementById(statusElementId) : null;
+  const setStatus = (msg) => (statusEl ? (statusEl.textContent = msg) : showToast(msg));
+
+  setStatus("Neustart läuft — Seite wird automatisch neu geladen…");
+  // The restart response can arrive before the device actually drops off the network
+  // (it reboots right after responding) — wait a beat before polling, or the first few
+  // attempts would just hit the still-live old instance and return immediately.
+  await new Promise((resolve) => setTimeout(resolve, 4000));
+  for (let i = 0; i < 30; i++) {
+    try {
+      const res = await fetchWithTimeout("/api/info", 2000);
+      if (res.ok) {
+        location.reload();
+        return;
+      }
+    } catch {
+      // Still rebooting — keep polling.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+  setStatus("Gerät antwortet noch nicht — Seite bei Bedarf manuell neu laden.");
+}
+
+async function saveAndRestart(statusElementId) {
   const body = readSettingsForm();
   const res = await postJson("/api/config", body);
   if (!res.ok) {
@@ -319,6 +351,7 @@ async function saveAndRestart() {
   } catch (e) {
     // Expected: the device reboots right after responding.
   }
+  waitForDeviceThenReload(statusElementId);
 }
 
 let lastCheckHadUpdate = false;
@@ -438,6 +471,7 @@ async function resetSettingsToDefaults() {
   } catch (e) {
     // Expected: the device reboots right after responding.
   }
+  waitForDeviceThenReload();
 }
 
 async function resetWifi() {
@@ -450,7 +484,7 @@ async function resetWifi() {
   showToast("WLAN wird zurückgesetzt — Display startet neu.");
 }
 
-document.getElementById("save-restart-btn").addEventListener("click", saveAndRestart);
+document.getElementById("save-restart-btn").addEventListener("click", () => saveAndRestart());
 document.getElementById("reset-defaults-btn").addEventListener("click", resetSettingsToDefaults);
 document.getElementById("check-update-btn").addEventListener("click", checkForUpdate);
 document.getElementById("install-update-btn").addEventListener("click", installUpdate);

@@ -14,6 +14,7 @@
 #include "theme/theme_quartz.h"
 #include "screens/screen_boot.h"
 #include "screens/screen_provisioning.h"
+#include "screens/screen_setup_needed.h"
 #include "screens/screen_status.h"
 #include "util/logging.h"
 #include "util/sun_times.h"
@@ -37,17 +38,32 @@ constexpr double kMiddleGermanyLon = 10.4515;
 TaskHandle_t g_task_handle = nullptr;
 lv_display_t* g_display = nullptr;
 
-enum class ScreenMode { kBoot, kProvisioning, kStatus };
+enum class ScreenMode { kBoot, kProvisioning, kNeedsSetup, kStatus };
 
 // Moves off the initial boot screen once the net task has news: either the captive
 // portal is up (no saved WiFi) or normal operation has started (network_ready). Network
 // readiness always wins — it means WiFi is up and the portal, if it ever showed, is done.
+//
+// Network-ready alone isn't enough to show real status, though: a freshly provisioned
+// device has WiFi but no MQTT broker yet (the captive portal only ever collects WiFi
+// credentials — see wifi_manager.cpp), so it'd otherwise land on an empty, unexplained
+// status screen. kNeedsSetup points at the web UI instead; it clears only on the next
+// reboot after the web UI's "Speichern & Neustart" sets a broker host, same as every
+// other config change in this project.
 void ApplyScreenTransition(ScreenMode* mode) {
-    if (*mode == ScreenMode::kStatus) return;
+    if (*mode == ScreenMode::kStatus || *mode == ScreenMode::kNeedsSetup) return;
 
     if (state::State().IsNetworkReady()) {
-        *mode = ScreenMode::kStatus;
-        screens::ShowStatusScreen(config::Store().Get().chargepoint_count);
+        const config::AppConfig& cfg = config::Store().Get();
+        if (cfg.mqtt_host[0] == '\0') {
+            *mode = ScreenMode::kNeedsSetup;
+            char ip[16];
+            state::State().GetIpAddress(ip, sizeof(ip));
+            screens::ShowSetupNeededScreen(cfg.device_name, ip);
+        } else {
+            *mode = ScreenMode::kStatus;
+            screens::ShowStatusScreen(cfg.chargepoint_count);
+        }
         return;
     }
 

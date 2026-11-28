@@ -222,8 +222,12 @@ void ShowNoChargepointDataHint() {
     lv_label_set_text(ids_label, ids_line);
     theme::ApplyMsgboxFont(ids_label);
 
-    char url_line[80];
-    snprintf(url_line, sizeof(url_line), "Bitte prüfen unter: http://%s.local", cfg.device_name);
+    // Both forms, not just .local: mDNS resolution isn't reliable on every router/
+    // phone/OS combination, and the plain IP always works as a fallback.
+    char ip[16];
+    state::State().GetIpAddress(ip, sizeof(ip));
+    char url_line[96];
+    snprintf(url_line, sizeof(url_line), "Bitte prüfen unter: http://%s.local\noder: http://%s", cfg.device_name, ip);
     lv_obj_t* url_label = lv_label_create(content);
     lv_label_set_text(url_label, url_line);
     lv_label_set_long_mode(url_label, LV_LABEL_LONG_WRAP);

@@ -83,29 +83,27 @@
 
   <section class="panel" id="einrichtung">
     <h2>Ersteinrichtung</h2>
-    <p>Nach dem Flashen braucht das Display nur zwei Angaben, um zu funktionieren:</p>
+    <p>Nach dem Flashen braucht das Display zwei Schritte, um zu funktionieren:</p>
     <ol class="steps">
       <li><strong>WLAN-Zugangsdaten.</strong> Das Display zeigt nach dem ersten Start ein
         eigenes, passwortgeschütztes WLAN namens <code>openwb-simple-display-setup</code> —
         per angezeigtem QR-Code verbinden (die meisten Kamera-Apps erkennen WLAN-QR-Codes
         automatisch) oder manuell mit dem ebenfalls angezeigten 8-stelligen Passwort. Der
-        sich öffnende Einrichtungsassistent fragt dann nach dem eigenen WLAN-Passwort.</li>
-      <li><strong>Die IP-Adresse (oder der Hostname) des openWB-MQTT-Brokers</strong> —
-        im selben Assistenten einzutragen, meist einfach die IP der openWB-Box selbst.
-        Port, Benutzername und Passwort können i.&nbsp;d.&nbsp;R. leer bleiben
-        (Standardinstallation: Port 1883, anonymer Zugriff). Noch nicht zur Hand? Dieses
-        Feld auch leer lassen und nach dem ersten Neustart stattdessen in der
-        Weboberfläche auf „openWB im Netzwerk suchen" tippen — die Suche kann erst
-        laufen, sobald das Display im eigenen WLAN ist, deshalb geht das während dieses
-        allerersten Assistenten noch nicht.</li>
-      <li><strong>Die Ladepunkte auswählen</strong> — die Weboberfläche erkennt die in
-        der eigenen openWB-Installation vorhandenen Ladepunkte automatisch (per Name)
-        und zeigt sie zum Ankreuzen an (bis zu 4); eine manuelle ID-Eingabe bleibt als
-        Rückfalloption, falls ein Ladepunkt (noch) nicht erkannt wird.</li>
+        sich öffnende Einrichtungsassistent fragt nach dem eigenen WLAN-Passwort — mehr
+        nicht, der openWB-MQTT-Broker wird bewusst erst im nächsten Schritt eingerichtet.</li>
+      <li><strong>openWB einrichten.</strong> Sobald das Display im eigenen WLAN ist,
+        zeigt es die eigene IP-Adresse (und den Hostnamen <code>openwb-simple-display.local</code>)
+        auf dem Bildschirm an — diese Adresse auf einem Gerät im selben WLAN im Browser
+        öffnen. Dort auf „openWB im Netzwerk suchen" tippen, den gefundenen Broker
+        übernehmen (Port, Benutzername und Passwort bleiben bei einer
+        Standardinstallation leer) und die erkannten Ladepunkte ankreuzen (bis zu 4; eine
+        manuelle ID-Eingabe bleibt als Rückfalloption, falls einer noch nicht erkannt
+        wird). Die Auswahl eines gefundenen Brokers speichert automatisch und startet
+        das Display neu — die Seite lädt danach von selbst neu.</li>
     </ol>
-    <p>Das war's. Das Display startet neu, verbindet sich und zeigt innerhalb weniger
-      Sekunden Live-Daten. Alles Weitere (Helligkeit, Darstellung, PIN, …) sind optionale
-      Feineinstellungen, keine Voraussetzungen.</p>
+    <p>Das war's. Das Display zeigt innerhalb weniger Sekunden Live-Daten. Alles Weitere
+      (Helligkeit, Darstellung, PIN, …) sind optionale Feineinstellungen, keine
+      Voraussetzungen.</p>
     <p><small>Ladepunkt-ID(s) und MQTT-Broker lassen sich jederzeit nachträglich in der
       <a href="#weboberflaeche">Weboberfläche</a> ändern.</small></p>
   </section>
