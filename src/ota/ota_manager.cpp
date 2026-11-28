@@ -26,6 +26,8 @@
 // Mozilla CA root bundle, linked in via CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y.
 extern const uint8_t x509_crt_imported_bundle_bin_start[] asm(
     "_binary_x509_crt_bundle_start");
+extern const uint8_t x509_crt_imported_bundle_bin_end[] asm(
+    "_binary_x509_crt_bundle_end");
 
 namespace ota {
 namespace {
@@ -39,7 +41,8 @@ bool g_install_in_progress = false;
 char g_install_failure_reason[64] = "";
 
 void ApplyCaCertBundle(WiFiClientSecure& client) {
-    client.setCACertBundle(x509_crt_imported_bundle_bin_start);
+    client.setCACertBundle(x509_crt_imported_bundle_bin_start,
+                            x509_crt_imported_bundle_bin_end - x509_crt_imported_bundle_bin_start);
 }
 
 // Lexicographic/numeric compare of "x.y.z" version strings. Good enough for this

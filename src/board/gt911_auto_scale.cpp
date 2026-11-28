@@ -37,7 +37,7 @@ esp_err_t OpenIo(esp_lcd_panel_io_handle_t* out_io) {
                 .disable_control_phase = GT911_IO_I2C_CONFIG_FLAGS_DISABLE_CONTROL_PHASE,
             },
     };
-    return esp_lcd_new_panel_io_i2c(reinterpret_cast<esp_lcd_i2c_bus_handle_t>(GT911_I2C_HOST), &io_config, out_io);
+    return esp_lcd_new_panel_io_i2c(static_cast<esp_lcd_i2c_bus_handle_t>(GT911_I2C_HOST), &io_config, out_io);
 }
 
 } // namespace

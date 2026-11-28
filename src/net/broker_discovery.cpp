@@ -92,7 +92,7 @@ bool VerifyOpenwbBroker(IPAddress ip, uint16_t port) {
 void ScanViaMdns() {
     int count = MDNS.queryService("mqtt", "tcp");
     for (int i = 0; i < count && g_discovered_count < kMaxDiscoveredBrokers; ++i) {
-        IPAddress ip = MDNS.IP(i);
+        IPAddress ip = MDNS.address(i);
         uint16_t port = MDNS.port(i);
         if (port == 0) port = 1883;
         if (VerifyOpenwbBroker(ip, port)) AddDiscovered(ip, port);
