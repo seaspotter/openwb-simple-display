@@ -90,6 +90,10 @@ h1 {
     color: var(--muted);
     cursor: pointer;
     user-select: none;
+    /* It's a <label>, reused here as a header control rather than a stacked form-field
+       label — without this, the generic label rule's asymmetric 12px/4px margin leaks
+       through and sits it visibly lower than its "Geräte-Status" neighbor. */
+    margin: 0;
 }
 
 .theme-toggle input[type="checkbox"] {
