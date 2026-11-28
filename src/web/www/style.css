@@ -188,6 +188,66 @@ label {
     color: var(--muted);
 }
 
+/* A small (i) next to a heading or label that reveals a .info-box with the longer
+   explanation that used to sit inline permanently — most panels only need to show that
+   once, not take up space on every visit. */
+.info-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    margin-left: 6px;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    background: var(--bg);
+    color: var(--muted);
+    font-size: 10px;
+    font-style: italic;
+    font-family: Georgia, "Times New Roman", serif;
+    text-transform: none;
+    letter-spacing: normal;
+    line-height: 1;
+    cursor: pointer;
+    vertical-align: middle;
+}
+
+.info-btn:hover, .info-btn.active {
+    color: var(--accent);
+    border-color: var(--accent);
+}
+
+.info-box {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin: 0 0 12px;
+    font-size: 0.8125rem;
+    color: var(--muted);
+}
+
+.info-box p {
+    margin: 0;
+}
+
+.info-box[hidden] {
+    display: none;
+}
+
+/* A status/progress line that follows a button — plain divs have no margin of their own,
+   so without this they sit right against the button above with no breathing room. */
+.status-message {
+    margin-top: 10px;
+    font-size: 0.8125rem;
+    color: var(--muted);
+}
+
+.status-message:empty {
+    margin-top: 0;
+}
+
 /* Puts two related fields (e.g. a time range's start/end) side by side instead of each
    taking a full-width row — used for the dark-mode and sleep schedules' time pickers. */
 .field-row {

@@ -34,7 +34,16 @@
       </section>
 
       <section class="panel">
-        <h2>Firmware</h2>
+        <h2>Firmware <button type="button" class="info-btn" data-target="info-firmware"
+          aria-label="Erklärung anzeigen">i</button></h2>
+        <div class="info-box" id="info-firmware" hidden>
+          <p>Die Hintergrundprüfung zeigt nur ein Symbol am Display und installiert nie
+            von selbst — außer "Automatisch installieren" ist an, dann beim nächsten Fund
+            (nie während ein Ladepunkt lädt oder das Display gerade berührt wurde). Ein
+            manuelles "Auf Update prüfen" hier fragt bei einem Fund sofort, ob installiert
+            werden soll. Das gleiche Prüfen am Display selbst installiert dagegen nie von
+            selbst — die Installation läuft immer nur hier in der Weboberfläche.</p>
+        </div>
         <div class="status-row"><span>Version</span><span class="value" id="fw-version">-</span></div>
         <label for="ota_auto_check">Automatische Update-Prüfung</label>
         <select id="ota_auto_check">
@@ -48,37 +57,46 @@
             <option value="true">Ein — bei Fund sofort installieren</option>
           </select>
         </div>
-        <p><small>Die Prüfung läuft nur im Hintergrund und zeigt ein Symbol am Display.
-          Installiert wird nur hier über "Update installieren" — oder, wenn "Automatisch
-          installieren" an ist, von selbst beim nächsten Fund der Hintergrundprüfung
-          (nie während ein Ladepunkt lädt oder das Display gerade berührt wurde). Ein
-          manuelles "Auf Update prüfen" (hier oder am Display) installiert nie von
-          selbst, auch nicht bei aktiviertem "Automatisch installieren". Das Display
-          selbst kann Updates nicht mehr installieren.</small></p>
         <button class="secondary" id="check-update-btn">Auf Update prüfen</button>
-        <button id="install-update-btn" style="display:none">Update installieren</button>
-        <div id="ota-status"></div>
+        <div id="ota-status" class="status-message"></div>
       </section>
 
       <section class="panel">
-        <h2>WLAN</h2>
-        <p>Setzt die WLAN-Zugangsdaten zurück und startet das Display im Einrichtungsmodus neu.
-          Die gleiche Aktion ist auch direkt am Display per langem Druck auf die obere Fläche
-          möglich — nützlich falls diese Weboberfläche nicht mehr erreichbar ist.</p>
-        <button class="secondary" id="reset-wifi-btn">WLAN zurücksetzen</button>
+        <h2>Touchscreen <button type="button" class="info-btn" data-target="info-touch"
+          aria-label="Erklärung anzeigen">i</button></h2>
+        <div class="info-box" id="info-touch" hidden>
+          <p>Nötig nur, wenn Tippen daneben trifft. Am Display erscheinen zwei Punkte zum
+            Antippen, nacheinander oben links und unten rechts.</p>
+        </div>
+        <button id="calibrate-touch-btn">Touch kalibrieren</button>
+        <div id="touch-calibrate-status" class="status-message"></div>
       </section>
 
       <section class="panel">
-        <h2>Sicherheit</h2>
-        <p>Ohne PIN ist diese Weboberfläche für jeden im selben WLAN ohne Anmeldung
-          erreichbar. Optional einen PIN setzen, um Einstellungen, Firmware-Updates und
-          WLAN-Reset zu schützen. Bei der Anmeldung als Benutzername <code>user</code> und
-          als Passwort den PIN eingeben.</p>
+        <h2>WLAN <button type="button" class="info-btn" data-target="info-wlan"
+          aria-label="Erklärung anzeigen">i</button></h2>
+        <div class="info-box" id="info-wlan" hidden>
+          <p>Setzt die WLAN-Zugangsdaten zurück und startet das Display im Einrichtungsmodus neu.
+            Die gleiche Aktion ist auch direkt am Display per langem Druck auf die obere Fläche
+            möglich — nützlich falls diese Weboberfläche nicht mehr erreichbar ist.</p>
+        </div>
+        <button id="reset-wifi-btn">WLAN zurücksetzen</button>
+      </section>
+
+      <section class="panel">
+        <h2>Sicherheit <button type="button" class="info-btn" data-target="info-security"
+          aria-label="Erklärung anzeigen">i</button></h2>
+        <div class="info-box" id="info-security" hidden>
+          <p>Ohne PIN ist diese Weboberfläche für jeden im selben WLAN ohne Anmeldung
+            erreichbar. Optional einen PIN setzen, um Einstellungen, Firmware-Updates und
+            WLAN-Reset zu schützen. Bei der Anmeldung als Benutzername <code>user</code> und
+            als Passwort den PIN eingeben.</p>
+        </div>
         <div class="status-row"><span>PIN-Schutz</span><span class="value" id="pin-status">-</span></div>
         <label for="web_ui_pin">Neuer PIN (leer lassen und speichern, um ihn zu entfernen)</label>
         <input id="web_ui_pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="16"
           placeholder="PIN (nur Ziffern)" />
-        <button class="secondary" id="set-pin-btn">PIN speichern</button>
+        <button id="set-pin-btn">PIN speichern</button>
         <p><small>PIN vergessen? Es gibt keinen Reset dafür außer einem erneuten Flashen mit
           aktivierter Option "Erase device".</small></p>
       </section>
@@ -88,27 +106,42 @@
       <section class="panel">
         <h2>MQTT-Broker (openWB)</h2>
         <button class="secondary" id="discover-broker-btn">openWB im Netzwerk suchen</button>
-        <div id="broker-discovery-status"></div>
+        <div id="broker-discovery-status" class="status-message"></div>
         <label for="mqtt_host">Host oder IP</label>
         <input id="mqtt_host" placeholder="192.168.1.50" />
         <label for="mqtt_port">Port</label>
         <input id="mqtt_port" type="number" value="1883" />
-        <label for="mqtt_username">Benutzername (optional)</label>
-        <input id="mqtt_username" placeholder="leer = anonym" />
-        <label for="mqtt_password">Passwort (leer lassen, um aktuelles zu behalten)</label>
-        <input id="mqtt_password" type="password" placeholder="unverändert" />
         <label for="mqtt_use_tls">Verbindung</label>
         <select id="mqtt_use_tls">
           <option value="false">Unverschlüsselt (Port 1883)</option>
           <option value="true">TLS (Port 8883)</option>
         </select>
+        <div id="mqtt-auth-fields" style="display:none">
+          <label for="mqtt_username">Benutzername (optional)</label>
+          <input id="mqtt_username" placeholder="leer = anonym" />
+          <label for="mqtt_password">Passwort (leer lassen, um aktuelles zu behalten)</label>
+          <input id="mqtt_password" type="password" placeholder="unverändert" />
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Anzeige <button type="button" class="info-btn" data-target="info-anzeige"
+          aria-label="Erklärung anzeigen">i</button></h2>
+        <div class="info-box" id="info-anzeige" hidden>
+          <p>Erscheint bei den Ladepunkten nichts (noch keine Verbindung zu openWB, oder der
+            Ladepunkt wurde seit dem letzten Neustart von openWB noch nicht gemeldet)? Unten
+            die ID manuell eintragen. Das Flow-Diagramm zeigt PV-, Netz- und Speicherfluss
+            oberhalb der Ladepunkt-Karten an.</p>
+        </div>
         <label>Ladepunkte (bis zu 4 ankreuzen)</label>
         <div id="discovered-chargepoints-list">Suche läuft…</div>
-        <p><small>Erscheint hier nichts (noch) keine Verbindung zu openWB, oder der
-          Ladepunkt wurde seit dem letzten Neustart von openWB noch nicht gemeldet)?
-          Unten die ID manuell eintragen.</small></p>
         <label for="chargepoint_ids">Ladepunkt-IDs manuell (kommagetrennt, bis zu 4)</label>
         <input id="chargepoint_ids" placeholder="z. B. 1, 3" />
+        <label for="show_flow_chart">Flow-Diagramm (PV/Netz/Speicher/...)</label>
+        <select id="show_flow_chart">
+          <option value="true">Anzeigen</option>
+          <option value="false">Ausblenden</option>
+        </select>
       </section>
 
       <section class="panel">
@@ -124,7 +157,12 @@
         </select>
         <label for="screen_timeout_s">Bildschirm-Timeout (Sekunden, 0 = nie)</label>
         <input id="screen_timeout_s" type="number" min="0" />
-        <label for="sleep_schedule_enabled">Display zeitgesteuert abschalten</label>
+        <label for="sleep_schedule_enabled">Display zeitgesteuert abschalten <button type="button"
+          class="info-btn" data-target="info-sleep-schedule" aria-label="Erklärung anzeigen">i</button></label>
+        <div class="info-box" id="info-sleep-schedule" hidden>
+          <p>Gilt zusätzlich zum Bildschirm-Timeout, z.&nbsp;B. für nachts. Ein Tippen weckt
+            das Display kurz.</p>
+        </div>
         <select id="sleep_schedule_enabled">
           <option value="false">Aus</option>
           <option value="true">An</option>
@@ -139,19 +177,17 @@
             <input id="wake_start" type="time" />
           </div>
         </div>
-        <p><small>Gilt zusätzlich zum Bildschirm-Timeout, z.&nbsp;B. für nachts. Ein
-          Tippen weckt das Display kurz.</small></p>
-        <label for="show_flow_chart">Flow-Diagramm (PV/Netz/Speicher/...)</label>
-        <select id="show_flow_chart">
-          <option value="true">Anzeigen</option>
-          <option value="false">Ausblenden</option>
-        </select>
         <label for="dark_mode">Darstellung</label>
         <select id="dark_mode">
           <option value="false">Hell</option>
           <option value="true">Dunkel</option>
         </select>
-        <label for="dark_mode_schedule">Automatischer Wechsel</label>
+        <label for="dark_mode_schedule">Automatischer Wechsel <button type="button" class="info-btn"
+          data-target="info-dark-schedule" aria-label="Erklärung anzeigen">i</button></label>
+        <div class="info-box" id="info-dark-schedule" hidden>
+          <p>Wechselt live, ohne Neustart. Sonnenauf-/untergang wird für die Mitte
+            Deutschlands berechnet.</p>
+        </div>
         <select id="dark_mode_schedule">
           <option value="0">Aus — nur die Darstellung oben</option>
           <option value="1">Nach Uhrzeit</option>
@@ -167,13 +203,6 @@
             <input id="schedule_dark_start" type="time" />
           </div>
         </div>
-        <p><small>Wechselt live, ohne Neustart. Sonnenauf-/untergang wird für die Mitte
-          Deutschlands berechnet.</small></p>
-        <label>Touchscreen</label>
-        <button class="secondary" id="calibrate-touch-btn">Touch kalibrieren</button>
-        <div id="touch-calibrate-status"></div>
-        <p><small>Nötig nur, wenn Tippen daneben trifft. Am Display erscheinen zwei
-          Punkte zum Antippen, nacheinander oben links und unten rechts.</small></p>
       </section>
     </div>
   </div>

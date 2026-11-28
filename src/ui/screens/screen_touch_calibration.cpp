@@ -4,6 +4,7 @@
 
 #include "board/touch_driver.h"
 #include "config/config_store.h"
+#include "screen_ota_progress.h"
 #include "screen_status.h"
 #include "ui/theme/theme_colors.h"
 #include "ui/theme/theme_quartz.h"
@@ -120,11 +121,17 @@ void PollTick(lv_timer_t* /*timer*/) {
 
 } // namespace
 
-void ShowTouchCalibrationScreen() {
+bool ShowTouchCalibrationScreen() {
     // Guards against a second trigger (e.g. a repeated web request) landing while the
     // wizard is already up — without this, it'd build and load a second calibration
     // screen without freeing the first, and leak the first's lv_timer too.
-    if (g_timer != nullptr) return;
+    if (g_timer != nullptr) return false;
+    // A firmware install taking over the screen is a much rarer, more important event
+    // than a touch-calibration request arriving at the same moment — deleting its screen
+    // here would leave ITS OWN still-running poll timer pointed at freed widgets, the
+    // same use-after-free class this function already guards against in the other
+    // direction (see StopRefreshTimer() below).
+    if (IsOtaProgressActive()) return false;
 
     // The status screen's own refresh timer keeps running in the background regardless
     // of which screen is currently active, and references its chargepoint card widgets
@@ -185,6 +192,7 @@ void ShowTouchCalibrationScreen() {
 
     lv_screen_load(screen);
     if (previous_screen != nullptr && previous_screen != screen) lv_obj_del(previous_screen);
+    return true;
 }
 
 bool IsTouchCalibrationActive() { return g_timer != nullptr; }

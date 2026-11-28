@@ -7,7 +7,11 @@
 
 namespace screens {
 
-void ShowTouchCalibrationScreen();
+// Returns false (and does nothing) if the wizard is already up or an OTA install owns
+// the screen instead — callers that otherwise delete their own screen unconditionally
+// after calling this (screen_settings.cpp's calibrate button, specifically) must check
+// this first, or they'd free their screen even when nothing replaced it.
+bool ShowTouchCalibrationScreen();
 
 // True from the moment ShowTouchCalibrationScreen() is called until it returns to the
 // status screen (finished, invalid measurement, or timed out). Lets anything else that

@@ -48,7 +48,6 @@ async function loadConfig() {
   document.getElementById("device-title").textContent = cfg.device_name;
   document.getElementById("ota_auto_check").value = String(cfg.ota_auto_check);
   document.getElementById("ota_auto_install").value = String(cfg.ota_auto_install);
-  updateOtaAutoInstallVisibility();
   document.getElementById("mqtt_host").value = cfg.mqtt_host || "";
   document.getElementById("mqtt_port").value = cfg.mqtt_port || 1883;
   document.getElementById("mqtt_username").value = cfg.mqtt_username || "";
@@ -60,7 +59,6 @@ async function loadConfig() {
   document.getElementById("sleep_schedule_enabled").value = String(cfg.sleep_schedule_enabled);
   document.getElementById("sleep_start").value = toTimeInput(cfg.sleep_start_hour, cfg.sleep_start_min);
   document.getElementById("wake_start").value = toTimeInput(cfg.wake_start_hour, cfg.wake_start_min);
-  updateSleepScheduleFieldsVisibility();
   document.getElementById("show_flow_chart").value = String(cfg.show_flow_chart);
   document.getElementById("dark_mode").value = String(cfg.dark_mode);
   document.getElementById("dark_mode_schedule").value = String(cfg.dark_mode_schedule);
@@ -72,7 +70,7 @@ async function loadConfig() {
     cfg.schedule_dark_start_hour,
     cfg.schedule_dark_start_min
   );
-  updateScheduleFieldsVisibility();
+  applyAllFieldToggles();
   document.getElementById("pin-status").textContent = cfg.has_web_ui_pin ? "Aktiv" : "Deaktiviert";
   loadDiscoveredChargepoints();
 }
@@ -91,16 +89,47 @@ function toggleFieldVisibility(selectId, targetId, showValue, displayValue = "bl
   document.getElementById(targetId).style.display = shown ? displayValue : "none";
 }
 
-function updateScheduleFieldsVisibility() {
-  toggleFieldVisibility("dark_mode_schedule", "schedule-time-fields", "1", "flex");
+// Declared once, here, rather than as a separate named function plus a separate
+// addEventListener call for each (how this page previously shipped a toggle whose
+// listener got forgotten) — initFieldToggles() below wires every entry's listener from
+// this same list, so adding one can't miss that step.
+const kFieldToggles = [
+  { select: "ota_auto_check", target: "ota-auto-install-field", showValue: "true" },
+  { select: "sleep_schedule_enabled", target: "sleep-schedule-time-fields", showValue: "true", displayValue: "flex" },
+  { select: "dark_mode_schedule", target: "schedule-time-fields", showValue: "1", displayValue: "flex" },
+  { select: "mqtt_use_tls", target: "mqtt-auth-fields", showValue: "true" },
+];
+
+function applyFieldToggle(toggle) {
+  toggleFieldVisibility(toggle.select, toggle.target, toggle.showValue, toggle.displayValue || "block");
 }
 
-function updateSleepScheduleFieldsVisibility() {
-  toggleFieldVisibility("sleep_schedule_enabled", "sleep-schedule-time-fields", "true", "flex");
+// Re-applies every toggle's current state — called once after loadConfig() populates
+// all the <select>s, rather than once per toggle in the middle of that function.
+function applyAllFieldToggles() {
+  kFieldToggles.forEach(applyFieldToggle);
 }
 
-function updateOtaAutoInstallVisibility() {
-  toggleFieldVisibility("ota_auto_check", "ota-auto-install-field", "true");
+function initFieldToggles() {
+  kFieldToggles.forEach((toggle) => {
+    document.getElementById(toggle.select).addEventListener("change", () => applyFieldToggle(toggle));
+  });
+}
+
+// Wires every (i) button to show/hide the .info-box its data-target names — one listener
+// setup for every "heading or label with a longer explanation behind a click" instance on
+// the page, rather than repeating this per button.
+function initInfoButtons() {
+  document.querySelectorAll(".info-btn").forEach((btn) => {
+    const target = document.getElementById(btn.dataset.target);
+    if (!target) return;
+    btn.addEventListener("click", () => {
+      const show = target.hasAttribute("hidden");
+      if (show) target.removeAttribute("hidden");
+      else target.setAttribute("hidden", "");
+      btn.classList.toggle("active", show);
+    });
+  });
 }
 
 const kMaxChargepoints = 4; // matches AppConfig::kMaxChargepoints
@@ -367,12 +396,14 @@ async function checkForUpdate() {
     return;
   }
   lastCheckHadUpdate = result.update_available;
-  el.textContent = result.update_available
-    ? `Update verfügbar: ${result.latest_version}`
-    : "Aktuell — kein Update verfügbar.";
-  document.getElementById("install-update-btn").style.display = result.update_available
-    ? "inline-block"
-    : "none";
+  if (!result.update_available) {
+    el.textContent = "Aktuell — kein Update verfügbar.";
+    return;
+  }
+  el.textContent = `Update verfügbar: ${result.latest_version}`;
+  if (confirm(`Update verfügbar: ${result.latest_version}. Jetzt installieren?`)) {
+    installUpdate();
+  }
 }
 
 // The device hands the actual download+flash off to its own task and responds to
@@ -499,14 +530,12 @@ async function calibrateTouch() {
 document.getElementById("save-restart-btn").addEventListener("click", () => saveAndRestart());
 document.getElementById("reset-defaults-btn").addEventListener("click", resetSettingsToDefaults);
 document.getElementById("check-update-btn").addEventListener("click", checkForUpdate);
-document.getElementById("install-update-btn").addEventListener("click", installUpdate);
 document.getElementById("reset-wifi-btn").addEventListener("click", resetWifi);
 document.getElementById("calibrate-touch-btn").addEventListener("click", calibrateTouch);
 document.getElementById("set-pin-btn").addEventListener("click", setWebUiPin);
-document.getElementById("dark_mode_schedule").addEventListener("change", updateScheduleFieldsVisibility);
-document.getElementById("sleep_schedule_enabled").addEventListener("change", updateSleepScheduleFieldsVisibility);
-document.getElementById("ota_auto_check").addEventListener("change", updateOtaAutoInstallVisibility);
 document.getElementById("discover-broker-btn").addEventListener("click", discoverBroker);
+initFieldToggles();
+initInfoButtons();
 
 initWebUiTheme();
 loadConfig();

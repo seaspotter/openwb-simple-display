@@ -321,19 +321,22 @@
     <ol class="steps">
       <li>Eine automatische Prüfung im Hintergrund (standardmäßig alle 6&nbsp;Stunden,
         abschaltbar in der Weboberfläche) zeigt bei einem Fund ein Symbol in der
-        Statusleiste. Am Display lässt sich zusätzlich jederzeit über „Auf Update
-        prüfen" manuell geprüft werden — das lädt nur die Versionsinfo, kein
-        Flash-Schreibvorgang, und installiert nie von selbst, auch nicht bei
-        aktiviertem „Automatisch installieren" weiter unten — das löst ausschließlich
-        die 6-stündliche Hintergrundprüfung aus, nie eine manuelle Prüfung.</li>
-      <li>Installiert wird in der Weboberfläche über „Update installieren". Lädt gerade
-        ein Ladepunkt, kommt eine Rückfrage, ob trotzdem installiert werden soll.</li>
+        Statusleiste, installiert aber nie von selbst — außer „Automatisch
+        installieren" weiter unten ist aktiviert. Am Display lässt sich zusätzlich
+        jederzeit über „Auf Update prüfen" manuell geprüft werden — das lädt nur die
+        Versionsinfo, kein Flash-Schreibvorgang, und installiert ebenfalls nie von
+        selbst.</li>
+      <li>Das gleiche „Auf Update prüfen" in der Weboberfläche fragt bei einem Fund
+        sofort nach, ob installiert werden soll — eine Bestätigung genügt. Lädt gerade
+        ein Ladepunkt, kommt zusätzlich eine Rückfrage, ob trotzdem installiert werden
+        soll.</li>
       <li>Alternativ „Automatisch installieren" in der Weboberfläche aktivieren
         (standardmäßig aus): findet die 6-stündliche Prüfung dann ein Update, wird es
         von selbst installiert — nie während ein Ladepunkt lädt oder das Display gerade
         berührt wurde.</li>
-      <li>Nach der Installation startet das Display automatisch mit der neuen Version
-        neu.</li>
+      <li>Während der Installation zeigt das Display selbst einen Fortschrittsbalken an
+        und kehrt erst danach automatisch zur normalen Anzeige zurück (bei einem Fehler
+        bleibt die Fehlermeldung stehen, bis sie am Display bestätigt wird).</li>
     </ol>
     <p><small>Jede neue Version wird erst nach einem erfolgreichen ersten Start und einer
       erfolgreichen MQTT-Verbindung als gültig markiert — scheitert beides, springt das

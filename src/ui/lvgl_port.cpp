@@ -13,6 +13,7 @@
 #include "state/app_state.h"
 #include "theme/theme_quartz.h"
 #include "screens/screen_boot.h"
+#include "screens/screen_ota_progress.h"
 #include "screens/screen_provisioning.h"
 #include "screens/screen_setup_needed.h"
 #include "screens/screen_status.h"
@@ -191,18 +192,25 @@ void LvglTask(void* /*param*/) {
             screens::ShowTouchCalibrationScreen();
         }
 
+        // Same kStatus-only restriction as touch calibration above, for the same reason;
+        // the function itself is a no-op unless an install is actually running, so it's
+        // safe to just call every tick rather than tracking a separate "should we" flag.
+        if (screen_mode == ScreenMode::kStatus) screens::ShowOtaProgressScreenIfInstalling();
+
         if (now - last_schedule_check >= kScheduleCheckIntervalMs) {
             last_schedule_check = now;
             in_sleep_window = IsWithinSleepSchedule(config::Store().Get());
             // A scheduled dark/light flip rebuilds the status screen when screen_mode is
-            // kStatus — which stays true the whole time the touch-calibration wizard is
-            // up too, since nothing here tracks that separately. Without this guard, a
-            // transition landing mid-calibration would delete the wizard's screen out
-            // from under its own still-running timer (the same use-after-free class
-            // ShowTouchCalibrationScreen's own StopRefreshTimer call guards against in
-            // the other direction) — skipping it here just delays the theme flip by at
-            // most one more 30s tick, which is inconsequential.
-            if (!screens::IsTouchCalibrationActive()) ApplyDarkModeSchedule(screen_mode);
+            // kStatus — which stays true the whole time the touch-calibration wizard or
+            // the OTA progress screen is up too, since nothing here tracks that
+            // separately. Without this guard, a transition landing mid-calibration or
+            // mid-install would delete that screen out from under its own still-running
+            // timer (the same use-after-free class their own StopRefreshTimer calls
+            // guard against in the other direction) — skipping it here just delays the
+            // theme flip by at most one more 30s tick, which is inconsequential.
+            if (!screens::IsTouchCalibrationActive() && !screens::IsOtaProgressActive()) {
+                ApplyDarkModeSchedule(screen_mode);
+            }
         }
 
         vTaskDelay(pdMS_TO_TICKS(kTickIntervalMs));

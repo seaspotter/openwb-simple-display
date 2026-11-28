@@ -70,8 +70,11 @@ void OnResetWifiTapped(lv_event_t* /*e*/) { ui::ShowWifiResetPrompt(); }
 // swapping away from Settings — see its own comment), only then is deleting it safe.
 void OnCalibrateTouchTapped(lv_event_t* e) {
     lv_obj_t* status_screen = static_cast<lv_obj_t*>(lv_event_get_user_data(e));
-    ShowTouchCalibrationScreen();
-    if (status_screen != nullptr) lv_obj_del(status_screen);
+    // Only delete the underlying status screen if the wizard actually took over (which
+    // is what stops its refresh timer) — ShowTouchCalibrationScreen() can decline (e.g.
+    // an OTA install owns the screen instead), in which case nothing replaced Settings
+    // and status_screen's own timer is still running against it.
+    if (ShowTouchCalibrationScreen() && status_screen != nullptr) lv_obj_del(status_screen);
 }
 
 // Quartz card: panel style, column flex, a small muted heading as the first child.
