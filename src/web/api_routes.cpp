@@ -266,7 +266,12 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
         board::SetBacklight(static_cast<uint8_t>(std::clamp<int>(body["brightness_pct"], 0, 100)));
         // See screen_settings.cpp's OnBrightnessStep for why this needs saying explicitly
         // here too: this request is not a touch, so lvgl_port.cpp's own idle-timeout check
-        // never sees it and wouldn't otherwise learn the backlight is lit again.
+        // never sees it and wouldn't otherwise learn the backlight is lit again. NoteTouch
+        // matters too, not just the dimmed flag: without it, idle_ms is still however long
+        // the screen had already been idle-dimmed for, so the very next ApplyScreenTimeout
+        // tick (within 200ms) sees that same expired idle time and immediately dims it
+        // straight back off again.
+        state::State().NoteTouch(millis());
         state::State().SetBacklightDimmed(false);
     }
     // Caller sends the response; CheckAuth() already did on failure.
@@ -470,15 +475,19 @@ void HandleGetDebug(AsyncWebServerRequest* request) {
         doc["grid_power_w"] = global.grid_power_w;
         doc["battery_power_w"] = global.battery_power_w;
         doc["battery_soc_percent"] = global.battery_soc_percent;
+        doc["consumer_power_w"] = global.consumer_power_w;
         doc["home_consumption_w"] = global.home_consumption_w;
+        doc["meter_power_w"] = global.meter_power_w;
     }
     JsonArray chargepoints = doc["chargepoints"].to<JsonArray>();
+    // Every configured chargepoint gets an entry, not just the ones with data so far —
+    // same as /api/status's own loop (WriteChargepointJson's own "valid" field is what
+    // tells a reader apart "no data yet/lost" from "confirmed idle at 0 W").
     for (uint8_t i = 0; i < cfg.chargepoint_count; ++i) {
         openwb::ChargepointStatus cp = state::State().GetChargepointStatus(i);
-        if (!cp.valid) continue;
         JsonObject obj = chargepoints.add<JsonObject>();
         WriteChargepointJson(obj, cp); // includes state_str/fault_str — see its own fields
-        obj["age_s"] = (millis() - cp.last_update_ms) / 1000;
+        if (cp.valid) obj["age_s"] = (millis() - cp.last_update_ms) / 1000;
     }
 
     SendJson(request, doc);
@@ -500,7 +509,7 @@ void HandleGetDebugLog(AsyncWebServerRequest* request) {
     // Header is ~900 bytes worst case, up to kMaxChargepoints lines of ~120 bytes each,
     // plus the full 4096-byte log tail appended at the end — sized for all of it at once
     // so this doesn't repeatedly grow/copy on a memory-constrained web-server task.
-    body.reserve(1100 + config::AppConfig::kMaxChargepoints * 150 + 4096);
+    body.reserve(1100 + config::AppConfig::kMaxChargepoints * 500 + 4096);
     char line[384];
 
     snprintf(line, sizeof(line), "%s %s\n", PROJECT_NAME, FW_VERSION);
@@ -529,7 +538,7 @@ void HandleGetDebugLog(AsyncWebServerRequest* request) {
     body += line;
     if (ota_diag.other_present) {
         const char* image_status = !ota_diag.other_inspected
-                                        ? "nicht geprüft (Installation läuft)"
+                                        ? "nicht geprüft (Installation läuft oder Lesefehler)"
                                         : (ota_diag.other_image_valid ? "startfähiges Image" : "kein gültiges Image");
         snprintf(line, sizeof(line), "Anderer Firmware-Platz (%s): %s, Zustand %s, gebaut %s\n", ota_diag.other_label,
                  image_status, ota_diag.other_state, ota_diag.other_build_date);
@@ -580,26 +589,38 @@ void HandleGetDebugLog(AsyncWebServerRequest* request) {
     openwb::GlobalStatus global = state::State().GetGlobalStatus();
     if (global.valid) {
         snprintf(line, sizeof(line),
-                 "  (vor %lus) PV %.0f W, Netz %.0f W, Batterie %.0f W (%.0f%%), Hausverbrauch %.0f W\n",
+                 "  (vor %lus) PV %.0f W, Netz %.0f W, Batterie %.0f W (%.0f%%), Verbraucher %.0f W, "
+                 "Hausverbrauch %.0f W, Zähler %.0f W\n",
                  static_cast<unsigned long>((millis() - global.last_update_ms) / 1000), global.pv_power_w,
-                 global.grid_power_w, global.battery_power_w, global.battery_soc_percent, global.home_consumption_w);
+                 global.grid_power_w, global.battery_power_w, global.battery_soc_percent, global.consumer_power_w,
+                 global.home_consumption_w, global.meter_power_w);
         body += line;
     }
+    // Every configured chargepoint gets an entry, even with no data yet/lost — otherwise
+    // a reader can't tell "nothing wrong, just idle" apart from "this one's missing".
     for (uint8_t i = 0; i < cfg.chargepoint_count; ++i) {
         openwb::ChargepointStatus cp = state::State().GetChargepointStatus(i);
-        if (!cp.valid) continue;
-        // chargemode/connected_vehicle_name/state_str/fault_str all ultimately come from
-        // openWB over MQTT, not from this device — sanitized before going into the log so
-        // an embedded newline in one can't masquerade as a separate, fabricated log line.
+        if (!cp.valid) {
+            snprintf(line, sizeof(line), "  Ladepunkt %u: keine Daten empfangen\n", cfg.chargepoint_ids[i]);
+            body += line;
+            continue;
+        }
+        // name/chargemode/connected_vehicle_name/state_str/fault_str all ultimately come
+        // from openWB over MQTT, not from this device — sanitized before going into the
+        // log so an embedded newline in one can't masquerade as a separate, fabricated
+        // log line.
+        char name[sizeof(cp.name)];
+        SanitizeForLogLine(cp.name, name, sizeof(name));
         char vehicle[sizeof(cp.connected_vehicle_name)];
         SanitizeForLogLine(cp.connected_vehicle_name, vehicle, sizeof(vehicle));
         char chargemode[sizeof(cp.chargemode)];
         SanitizeForLogLine(cp.chargemode, chargemode, sizeof(chargemode));
         snprintf(line, sizeof(line),
-                 "  Ladepunkt %u (vor %lus): angesteckt %s, lädt %s, %.0f W, Modus %s, Fahrzeug \"%s\" (%.0f%%)\n",
-                 cp.id, static_cast<unsigned long>((millis() - cp.last_update_ms) / 1000),
-                 cp.plugged ? "ja" : "nein", cp.charging ? "ja" : "nein", cp.power_w, chargemode, vehicle,
-                 cp.soc_percent);
+                 "  Ladepunkt %u \"%s\" (vor %lus): angesteckt %s, lädt %s, gesperrt %s, %.0f W (%u Phasen, %.0f A), "
+                 "geladen %.0f Wh, Modus %s, Fahrzeug \"%s\" (%.0f%%)\n",
+                 cp.id, name, static_cast<unsigned long>((millis() - cp.last_update_ms) / 1000),
+                 cp.plugged ? "ja" : "nein", cp.charging ? "ja" : "nein", cp.locked ? "ja" : "nein", cp.power_w,
+                 cp.phases_in_use, cp.evse_current_a, cp.energy_charged_wh, chargemode, vehicle, cp.soc_percent);
         body += line;
 
         if (cp.fault_state != 0) {

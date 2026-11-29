@@ -408,12 +408,16 @@ OtaPartitionDiag GetOtaPartitionDiag() {
         // header check, not a full content/CRC verification — esp_ota_ops.h's own flashing
         // path (not this diagnostic) is what actually guarantees a bad image won't boot.
         if (!g_install_in_progress) {
-            diag.other_inspected = true;
+            // other_inspected reflects whether the descriptor READ succeeded, not whether
+            // its magic word matched — otherwise a transient flash read error looks
+            // identical to a genuinely empty/invalid slot in the diagnostics.
             esp_app_desc_t desc;
-            if (esp_ota_get_partition_description(other, &desc) == ESP_OK &&
-                desc.magic_word == ESP_APP_DESC_MAGIC_WORD) {
-                diag.other_image_valid = true;
-                snprintf(diag.other_build_date, sizeof(diag.other_build_date), "%s %s", desc.date, desc.time);
+            if (esp_ota_get_partition_description(other, &desc) == ESP_OK) {
+                diag.other_inspected = true;
+                if (desc.magic_word == ESP_APP_DESC_MAGIC_WORD) {
+                    diag.other_image_valid = true;
+                    snprintf(diag.other_build_date, sizeof(diag.other_build_date), "%s %s", desc.date, desc.time);
+                }
             }
 
             esp_ota_img_states_t state;
