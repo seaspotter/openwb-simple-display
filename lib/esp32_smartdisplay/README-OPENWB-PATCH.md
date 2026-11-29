@@ -17,5 +17,7 @@ Patches:
    (no replacement in the new flags).
 3. `esp32_smartdisplay.c`/`.h`: `uint` → `uint32_t` (latent portability bug, already
    fixed unreleased on upstream master).
+4. `lvgl_panel_st7701_par.c`: added `bounce_buffer_size_px` (upstream never sets one) —
+   not an IDF-compat fix, this is what actually fixed OTA-write-time display flicker.
 
 Re-check against upstream before ever re-pinning to a registry release.
