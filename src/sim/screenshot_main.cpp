@@ -12,7 +12,6 @@
 #include "ui/screens/screen_boot.h"
 #include "ui/screens/screen_chargepoint.h"
 #include "ui/screens/screen_provisioning.h"
-#include "ui/screens/screen_settings.h"
 #include "ui/screens/screen_setup_needed.h"
 #include "ui/screens/screen_status.h"
 #include "ui/screens/screen_touch_calibration.h"
@@ -138,10 +137,9 @@ int main() {
     Settle();
     WriteBmp((out_dir + "/04_status_multi_light.bmp").c_str());
 
-    screens::ShowSettingsScreen();
-    Settle();
-    WriteBmp((out_dir + "/05_settings_light.bmp").c_str());
-
+    // Triggered the same way the web UI does it in production (lvgl_port.cpp's
+    // TakeTouchCalibrationRequest() poll) — on top of the already-active status screen
+    // above, not a settings screen (removed; the wizard no longer needs one to launch).
     screens::ShowTouchCalibrationScreen();
     Settle();
     WriteBmp((out_dir + "/05b_touch_calibration_light.bmp").c_str());

@@ -1,5 +1,5 @@
 // Thin strip at the top of screen_status: brand label, centered clock, connectivity
-// icon, update/fault icons (shown only when relevant), and a settings-gear icon.
+// icon, and update/fault icons (shown only when relevant).
 #pragma once
 
 #include <lvgl.h>
