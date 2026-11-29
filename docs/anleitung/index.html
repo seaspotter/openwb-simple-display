@@ -24,7 +24,7 @@
     <li><a href="#flow">Energiefluss-Diagramm</a></li>
     <li><a href="#ladepunktkarte">Ladepunkt-Karte</a></li>
     <li><a href="#popup">Einstellungen-Popup</a></li>
-    <li><a href="#display-einstellungen">Einstellungen am Display</a></li>
+    <li><a href="#display-einstellungen">Geräte-Aktionen am Display</a></li>
     <li><a href="#wlan-reset">WLAN zurücksetzen</a></li>
     <li><a href="#update">Firmware-Updates</a></li>
     <li><a href="#weboberflaeche">Weboberfläche</a></li>
@@ -123,10 +123,11 @@
         nicht am Display — siehe <a href="#update">Firmware-Updates</a>.</span></li>
       <li><img class="icon" src="../assets/icons/icon-alert-triangle-warning.svg" alt="" />
         <span>Erscheint, wenn ein konfigurierter Ladepunkt einen Fehler meldet.</span></li>
-      <li><img class="icon" src="../assets/icons/icon-settings-muted.svg" alt="" />
-        <span>Öffnet die <a href="#display-einstellungen">Einstellungen am
-        Display</a>.</span></li>
     </ul>
+    <p>Ein langer Druck auf die Ladepunkt-Karte (bzw. das Energiefluss-Feld bei mehreren
+      Ladepunkten) öffnet die <a href="#display-einstellungen">Geräte-Aktionen am
+      Display</a> — Touch-Kalibrierung und WLAN-Reset, auch ohne WLAN-Verbindung
+      nutzbar.</p>
   </section>
 
   <section class="panel" id="flow">
@@ -273,22 +274,21 @@
   </section>
 
   <section class="panel" id="display-einstellungen">
-    <h2>Einstellungen am Display</h2>
-    <p>Über das Zahnrad in der Statusleiste. Bewusst auf wenige, häufig gebrauchte
-      Einstellungen beschränkt — alles andere (MQTT-Broker, Ladepunkt-IDs,
-      Bildschirm-Timeout, PIN, …) ist der <a href="#weboberflaeche">Weboberfläche</a>
-      vorbehalten, die dafür den bequemeren Eingabeweg bietet.</p>
+    <h2>Geräte-Aktionen am Display</h2>
+    <p>Ein langer Druck auf die Ladepunkt-Karte (bzw. das Energiefluss-Feld bei mehreren
+      Ladepunkten) öffnet ein kleines Menü — bewusst auf die beiden Aktionen beschränkt,
+      die auch ohne WLAN-Verbindung funktionieren müssen. Helligkeit, Firmware-Updates und
+      alle übrigen Einstellungen (MQTT-Broker, Ladepunkt-IDs, Bildschirm-Timeout, PIN, …)
+      sind ausschließlich der <a href="#weboberflaeche">Weboberfläche</a> vorbehalten.</p>
     <div class="screenshots">
       <figure>
-        <img src="../assets/screenshot-display-settings.png" alt="Einstellungen direkt am Display" />
-        <figcaption>Einstellungen am Display</figcaption>
+        <img src="../assets/screenshot-actions-menu.png" alt="Geräte-Aktionen-Menü direkt am Display" />
+        <figcaption>Geräte-Aktionen am Display</figcaption>
       </figure>
     </div>
     <ul class="legend">
       <li><span class="dot" style="--dot: var(--chargepoint)"></span>
-        <span><strong>Display Helligkeit</strong> — per +/- in 5-%-Schritten</span></li>
-      <li><span class="dot" style="--dot: var(--chargepoint)"></span>
-        <span><strong>Firmware</strong> — aktuelle Version sowie „Auf Update prüfen"</span></li>
+        <span><strong>Touch kalibrieren</strong> — startet den 2-Punkt-Kalibrierungs-Assistenten</span></li>
       <li><span class="dot" style="--dot: var(--grid)"></span>
         <span><strong>WLAN zurücksetzen</strong> — siehe <a href="#wlan-reset">unten</a></span></li>
     </ul>
@@ -296,36 +296,31 @@
 
   <section class="panel" id="wlan-reset">
     <h2>WLAN zurücksetzen</h2>
-    <p>Drei gleichwertige Wege, je nachdem, was gerade erreichbar ist:</p>
+    <p>Zwei gleichwertige Wege, je nachdem, was gerade erreichbar ist:</p>
     <ol class="steps">
-      <li><strong>Langer Druck</strong> auf die Statusleiste bzw. das Energiefluss-Feld
-        oben am Display — funktioniert immer, auch wenn weder WLAN noch Weboberfläche
-        erreichbar sind.</li>
-      <li>Button „WLAN zurücksetzen" in den <a href="#display-einstellungen">Einstellungen
-        am Display</a>.</li>
+      <li><strong>Langer Druck</strong> auf die Ladepunkt-Karte bzw. das
+        Energiefluss-Feld, dann „WLAN zurücksetzen" im <a href="#display-einstellungen">
+        Geräte-Aktionen-Menü</a> — funktioniert immer, auch wenn weder WLAN noch
+        Weboberfläche erreichbar sind.</li>
       <li>Button „WLAN zurücksetzen" in der <a href="#weboberflaeche">Weboberfläche</a> —
         nur nutzbar, solange diese noch erreichbar ist.</li>
     </ol>
-    <p>In allen drei Fällen: eine Sicherheitsabfrage, dann startet das Display neu und
+    <p>In beiden Fällen: eine Sicherheitsabfrage, dann startet das Display neu und
       zeigt wieder das Einrichtungs-WLAN <code>openwb-simple-display-setup</code> — die
       <a href="#einrichtung">Ersteinrichtung</a> beginnt von vorn.</p>
   </section>
 
   <section class="panel" id="update">
     <h2>Firmware-Updates</h2>
-    <p>Das Display selbst kann Updates nur noch <strong>prüfen</strong>, nicht mehr
-      installieren — die eigentliche Installation (ein Flash-Schreibvorgang) kann das
-      Display kurzzeitig sichtbar flackern lassen, was während des Zuschauens am
-      Display selbst unschön wäre. Installiert wird deshalb ausschließlich über die
-      Weboberfläche:</p>
+    <p>Geprüft und installiert wird ausschließlich über die Weboberfläche — die
+      eigentliche Installation (ein Flash-Schreibvorgang) kann das Display kurzzeitig
+      sichtbar flackern lassen, was während des Zuschauens am Display selbst unschön
+      wäre:</p>
     <ol class="steps">
       <li>Eine automatische Prüfung im Hintergrund (standardmäßig alle 6&nbsp;Stunden,
         abschaltbar in der Weboberfläche) zeigt bei einem Fund ein Symbol in der
         Statusleiste, installiert aber nie von selbst — außer „Automatisch
-        installieren" weiter unten ist aktiviert. Am Display lässt sich zusätzlich
-        jederzeit über „Auf Update prüfen" manuell geprüft werden — das lädt nur die
-        Versionsinfo, kein Flash-Schreibvorgang, und installiert ebenfalls nie von
-        selbst.</li>
+        installieren" weiter unten ist aktiviert.</li>
       <li>Das gleiche „Auf Update prüfen" in der Weboberfläche fragt bei einem Fund
         sofort nach, ob installiert werden soll — eine Bestätigung genügt. Lädt gerade
         ein Ladepunkt, kommt zusätzlich eine Rückfrage, ob trotzdem installiert werden
@@ -354,10 +349,9 @@
     <h2>Weboberfläche</h2>
     <p>Erreichbar über <code>http://openwb-simple-display.local</code> (oder die
       IP-Adresse, falls <code>.local</code> im eigenen Netzwerk nicht funktioniert — die
-      zeigen sowohl die <a href="#display-einstellungen">Einstellungen am Display</a> als
-      auch die Geräte-Status-Seite weiter unten). Hier liegen alle Einstellungen, die
-      selten geändert werden oder mehr
-      Eingabe brauchen, als am Display bequem ist.</p>
+      zeigt das Display während der Ersteinrichtung an, und auf der Geräte-Status-Seite
+      weiter unten, falls noch keine Ladepunkt-Daten ankommen). Hier liegen alle
+      Einstellungen sowie die aktuell installierte Firmware-Version.</p>
     <div class="screenshots">
       <figure>
         <img src="../assets/screenshot-web-ui.png" alt="Weboberfläche, helles Design" />
