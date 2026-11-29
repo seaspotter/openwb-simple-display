@@ -263,16 +263,22 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
     });
 
     if (body["brightness_pct"].is<int>()) {
-        board::SetBacklight(static_cast<uint8_t>(std::clamp<int>(body["brightness_pct"], 0, 100)));
-        // See screen_settings.cpp's OnBrightnessStep for why this needs saying explicitly
-        // here too: this request is not a touch, so lvgl_port.cpp's own idle-timeout check
-        // never sees it and wouldn't otherwise learn the backlight is lit again. NoteTouch
-        // matters too, not just the dimmed flag: without it, idle_ms is still however long
-        // the screen had already been idle-dimmed for, so the very next ApplyScreenTimeout
-        // tick (within 200ms) sees that same expired idle time and immediately dims it
-        // straight back off again.
+        // AppState updated BEFORE the hardware call, not after: ApplyScreenTimeout
+        // (lvgl_port.cpp) runs on an independent 200ms timer and reads both of these —
+        // doing it first means that tick never has a chance to observe "still the old
+        // idle time, still marked dimmed" in between this call and board::SetBacklight()
+        // actually lighting it up.
+        //
+        // Both matter, not just the dimmed flag: without NoteTouch, idle_ms is still
+        // however long the screen had already been idle-dimmed for, so the very next
+        // ApplyScreenTimeout tick sees that same expired idle time and immediately dims
+        // it straight back off again — this request is not a touch, so lvgl_port.cpp's
+        // own idle-timeout check would otherwise never learn the backlight is lit again
+        // (see screen_settings.cpp's OnBrightnessStep for the on-device equivalent, which
+        // doesn't need this: a slider tap is itself a real touch event already).
         state::State().NoteTouch(millis());
         state::State().SetBacklightDimmed(false);
+        board::SetBacklight(static_cast<uint8_t>(std::clamp<int>(body["brightness_pct"], 0, 100)));
     }
     // Caller sends the response; CheckAuth() already did on failure.
     return true;
@@ -485,6 +491,10 @@ void HandleGetDebug(AsyncWebServerRequest* request) {
     // tells a reader apart "no data yet/lost" from "confirmed idle at 0 W").
     for (uint8_t i = 0; i < cfg.chargepoint_count; ++i) {
         openwb::ChargepointStatus cp = state::State().GetChargepointStatus(i);
+        // A slot with no data yet defaults to id == 0, which isn't a real openWB
+        // chargepoint id — without this, a reader can't tell which configured chargepoint
+        // is the missing one.
+        if (!cp.valid) cp.id = cfg.chargepoint_ids[i];
         JsonObject obj = chargepoints.add<JsonObject>();
         WriteChargepointJson(obj, cp); // includes state_str/fault_str — see its own fields
         if (cp.valid) obj["age_s"] = (millis() - cp.last_update_ms) / 1000;

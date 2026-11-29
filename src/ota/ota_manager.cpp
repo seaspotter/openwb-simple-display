@@ -390,7 +390,10 @@ OtaPartitionDiag GetOtaPartitionDiag() {
         }
         esp_app_desc_t desc;
         if (esp_ota_get_partition_description(running, &desc) == ESP_OK) {
-            snprintf(diag.running_build_date, sizeof(diag.running_build_date), "%s %s", desc.date, desc.time);
+            // %.16s, not %s: desc.date/time are char[16], not guaranteed NUL-terminated by
+            // the struct's own contract if a descriptor is ever corrupted — the precision
+            // bounds the read to the field's actual size regardless.
+            snprintf(diag.running_build_date, sizeof(diag.running_build_date), "%.16s %.16s", desc.date, desc.time);
         }
     }
 
@@ -416,7 +419,7 @@ OtaPartitionDiag GetOtaPartitionDiag() {
                 diag.other_inspected = true;
                 if (desc.magic_word == ESP_APP_DESC_MAGIC_WORD) {
                     diag.other_image_valid = true;
-                    snprintf(diag.other_build_date, sizeof(diag.other_build_date), "%s %s", desc.date, desc.time);
+                    snprintf(diag.other_build_date, sizeof(diag.other_build_date), "%.16s %.16s", desc.date, desc.time);
                 }
             }
 
