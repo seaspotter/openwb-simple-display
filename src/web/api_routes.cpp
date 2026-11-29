@@ -605,6 +605,8 @@ void HandleGetDebugLog(AsyncWebServerRequest* request) {
                  global.grid_power_w, global.battery_power_w, global.battery_soc_percent, global.consumer_power_w,
                  global.home_consumption_w, global.meter_power_w);
         body += line;
+    } else {
+        body += "  keine Daten empfangen\n";
     }
     // Every configured chargepoint gets an entry, even with no data yet/lost — otherwise
     // a reader can't tell "nothing wrong, just idle" apart from "this one's missing".

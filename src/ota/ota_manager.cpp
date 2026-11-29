@@ -415,18 +415,28 @@ OtaPartitionDiag GetOtaPartitionDiag() {
             // its magic word matched — otherwise a transient flash read error looks
             // identical to a genuinely empty/invalid slot in the diagnostics.
             esp_app_desc_t desc;
+            bool magic_ok = false;
             if (esp_ota_get_partition_description(other, &desc) == ESP_OK) {
                 diag.other_inspected = true;
-                if (desc.magic_word == ESP_APP_DESC_MAGIC_WORD) {
-                    diag.other_image_valid = true;
+                magic_ok = desc.magic_word == ESP_APP_DESC_MAGIC_WORD;
+                if (magic_ok) {
                     snprintf(diag.other_build_date, sizeof(diag.other_build_date), "%.16s %.16s", desc.date, desc.time);
                 }
             }
 
-            esp_ota_img_states_t state;
-            if (esp_ota_get_state_partition(other, &state) == ESP_OK) {
+            esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+            bool have_state = esp_ota_get_state_partition(other, &state) == ESP_OK;
+            if (have_state) {
                 strlcpy(diag.other_state, OtaImgStateToString(state), sizeof(diag.other_state));
             }
+
+            // A descriptor header surviving doesn't mean the bootloader will actually
+            // accept this slot — a previously-flashed image that failed verification or
+            // got rolled back keeps its (still intact) descriptor but is marked
+            // INVALID/ABORTED, and would never actually be booted. Both checks have to
+            // pass for "bootable" to mean what it says.
+            diag.other_image_valid =
+                magic_ok && (!have_state || (state != ESP_OTA_IMG_INVALID && state != ESP_OTA_IMG_ABORTED));
         }
     }
 
