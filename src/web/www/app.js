@@ -53,6 +53,13 @@ async function loadConfig() {
   document.getElementById("mqtt_username").value = cfg.mqtt_username || "";
   document.getElementById("mqtt_use_tls").value = String(cfg.mqtt_use_tls);
   document.getElementById("chargepoint_ids").value = (cfg.chargepoint_ids || []).join(", ");
+  // The common first-setup gap: a broker is saved, but no chargepoint has been picked
+  // yet — that's always two separate saves (chargepoints only appear once the device
+  // has actually connected to the broker just saved, which needs its own restart
+  // first), not a sign anything failed. Shown by state, not by how the user got here,
+  // so it also covers manually typing the host instead of using broker discovery.
+  const needsChargepointPick = Boolean(cfg.mqtt_host) && (cfg.chargepoint_ids || []).length === 0;
+  document.getElementById("chargepoint-setup-hint").hidden = !needsChargepointPick;
   document.getElementById("brightness_pct").value = cfg.brightness_pct;
   document.getElementById("rotation").value = String(cfg.rotation || 0);
   document.getElementById("screen_timeout_s").value = cfg.screen_timeout_s;

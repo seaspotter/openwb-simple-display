@@ -144,9 +144,13 @@ void DiscoveryTaskBody(void* /*param*/) {
     }
 
     ScanViaMdns();
-    // The subnet scan is the slow part (seconds to tens of seconds) — skipped entirely
-    // if mDNS already found something, since that's both faster and more precise.
-    if (g_discovered_count == 0) ScanLocalSubnet();
+    // Previously skipped whenever mDNS found anything at all, which silently missed
+    // every openWB past the first on a network with more than one — now only skipped
+    // once there's no room left to show more anyway. Trade-off: the common one-openWB
+    // household now always pays for the slow subnet scan too (seconds to tens of
+    // seconds) instead of returning instantly; the web UI's own progress display is
+    // what makes that tolerable rather than looking hung.
+    if (g_discovered_count < kMaxDiscoveredBrokers) ScanLocalSubnet();
 
     g_progress_percent = -1;
     g_running = false;

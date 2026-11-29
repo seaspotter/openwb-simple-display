@@ -278,8 +278,30 @@ esp_err_t gt911_read_data(esp_lcd_touch_handle_t th)
                 th->data.points = points;
                 portEXIT_CRITICAL(&th->data.lock);
             }
+            else
+            {
+                // number_points is a 4-bit field (max 15) but GT911_TOUCH_POINTS_MAX is
+                // smaller — out-of-range data is noise, not a real touch; clear rather
+                // than leave the last real point stuck "pressed" forever.
+                portENTER_CRITICAL(&th->data.lock);
+                th->data.points = 0;
+                portEXIT_CRITICAL(&th->data.lock);
+            }
+        }
+        else
+        {
+            // The chip explicitly reports zero points this sample — a real release,
+            // as opposed to !flags.buffer_status below (nothing new since the last
+            // poll, not a release).
+            portENTER_CRITICAL(&th->data.lock);
+            th->data.points = 0;
+            portEXIT_CRITICAL(&th->data.lock);
         }
     }
+    // flags.buffer_status unset: no fresh sample since the last poll — leave
+    // th->data.points exactly as it was (gt911_get_xy() no longer clears it on
+    // read), instead of reporting a release just because this particular 10ms poll
+    // landed between two of the chip's own, independently-timed samples.
 
     uint8_t clear[] = {0};
     if ((res = esp_lcd_panel_io_tx_param(th->io, GT911_BUFFER_STATUS_REG, clear, sizeof(clear))) != ESP_OK)
@@ -308,8 +330,6 @@ bool gt911_get_xy(esp_lcd_touch_handle_t th, uint16_t *x, uint16_t *y, uint16_t 
 
         log_d("Touch data: x:%d, y:%d, strength:%d", x[i], y[i], th->data.coords[i].strength);
     }
-
-    th->data.points = 0;
     portEXIT_CRITICAL(&th->data.lock);
 
     return *point_num > 0;

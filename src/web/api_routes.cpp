@@ -8,8 +8,11 @@
 #include <LittleFS.h>
 #include <WiFi.h>
 
+#include <esp_system.h>
+
 #include "app_config_build.h"
 #include "board/display_driver.h"
+#include "board/gt911_diag.h"
 #include "config/config_store.h"
 #include "net/broker_discovery.h"
 #include "net/wifi_manager.h"
@@ -321,9 +324,8 @@ void HandleRestart(AsyncWebServerRequest* request) {
     ESP.restart();
 }
 
-void HandleGetInfo(AsyncWebServerRequest* request) {
-    if (!CheckAuth(request)) return;
-    JsonDocument doc;
+// Shared by /api/info and /api/debug.
+void PopulateBasicInfo(JsonDocument& doc) {
     doc["project_name"] = PROJECT_NAME;
     doc["firmware_version"] = FW_VERSION;
     doc["uptime_s"] = millis() / 1000;
@@ -334,12 +336,72 @@ void HandleGetInfo(AsyncWebServerRequest* request) {
     doc["chip_model"] = ESP.getChipModel();
     doc["chip_temp_c"] = temperatureRead(); // the chip's own die temperature, not ambient
     doc["flash_size"] = ESP.getFlashChipSize();
+    doc["wifi_rssi_dbm"] = WiFi.RSSI();
+}
+
+void HandleGetInfo(AsyncWebServerRequest* request) {
+    if (!CheckAuth(request)) return;
+    JsonDocument doc;
+    PopulateBasicInfo(doc);
     doc["fs_used_bytes"] = LittleFS.usedBytes();
     doc["fs_total_bytes"] = LittleFS.totalBytes();
-    doc["wifi_rssi_dbm"] = WiFi.RSSI();
     doc["wifi_ssid"] = WiFi.SSID();
     doc["ip_address"] = WiFi.localIP().toString();
     doc["mqtt_connected"] = state::State().IsMqttConnected();
+
+    SendJson(request, doc);
+}
+
+const char* ResetReasonToString(esp_reset_reason_t reason) {
+    switch (reason) {
+    case ESP_RST_POWERON: return "poweron";
+    case ESP_RST_EXT: return "ext";
+    case ESP_RST_SW: return "sw";
+    case ESP_RST_PANIC: return "panic";
+    case ESP_RST_INT_WDT: return "int_wdt";
+    case ESP_RST_TASK_WDT: return "task_wdt";
+    case ESP_RST_WDT: return "wdt";
+    case ESP_RST_DEEPSLEEP: return "deepsleep";
+    case ESP_RST_BROWNOUT: return "brownout";
+    case ESP_RST_SDIO: return "sdio";
+    case ESP_RST_USB: return "usb";
+    case ESP_RST_JTAG: return "jtag";
+    case ESP_RST_EFUSE: return "efuse";
+    case ESP_RST_PWR_GLITCH: return "pwr_glitch";
+    case ESP_RST_CPU_LOCKUP: return "cpu_lockup";
+    default: return "unknown";
+    }
+}
+
+// Everything a user would otherwise have to read off serial/USB to report a hardware
+// issue (touch sensitivity, unexpected restarts) — meant to be pasted/attached to a bug
+// report, not used by the device itself.
+void HandleGetDebug(AsyncWebServerRequest* request) {
+    if (!CheckAuth(request)) return;
+    JsonDocument doc;
+    PopulateBasicInfo(doc);
+    doc["reset_reason"] = ResetReasonToString(esp_reset_reason());
+
+    const config::AppConfig& cfg = config::Store().Get();
+    doc["rotation"] = cfg.rotation;
+    doc["touch_calibrated"] = cfg.touch_calibrated;
+    doc["touch_scale_x"] = cfg.touch_scale_x;
+    doc["touch_offset_x"] = cfg.touch_offset_x;
+    doc["touch_scale_y"] = cfg.touch_scale_y;
+    doc["touch_offset_y"] = cfg.touch_offset_y;
+
+    board::Gt911Diag gt911 = board::ReadGt911Diag();
+    doc["gt911_read_ok"] = gt911.read_ok;
+    doc["gt911_product_id"] = gt911.product_id;
+    doc["gt911_firmware_id"] = gt911.firmware_id;
+    doc["gt911_vendor_id"] = gt911.vendor_id;
+    doc["gt911_reported_resolution_x"] = gt911.reported_resolution_x;
+    doc["gt911_reported_resolution_y"] = gt911.reported_resolution_y;
+    doc["gt911_config_version"] = gt911.config_version;
+    doc["gt911_x_output_max"] = gt911.x_output_max;
+    doc["gt911_y_output_max"] = gt911.y_output_max;
+    doc["gt911_touch_level"] = gt911.touch_level;
+    doc["gt911_screen_leave_level"] = gt911.screen_leave_level;
 
     SendJson(request, doc);
 }
@@ -386,6 +448,7 @@ void RegisterApiRoutes(AsyncWebServer& server) {
     server.on("/api/chargepoints/discovered", HTTP_GET, HandleGetDiscoveredChargepoints);
     server.on("/api/config", HTTP_GET, HandleGetConfig);
     server.on("/api/info", HTTP_GET, HandleGetInfo);
+    server.on("/api/debug", HTTP_GET, HandleGetDebug);
     server.on("/api/ota/check", HTTP_POST, HandleOtaCheck);
     server.on("/api/ota/start", HTTP_POST, HandleOtaStart);
     server.on("/api/ota/progress", HTTP_GET, HandleOtaProgress);
