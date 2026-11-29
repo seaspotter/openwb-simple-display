@@ -9,11 +9,15 @@
 
 // Use last PWM_CHANNEL for backlight
 #define PWM_CHANNEL_BCKL (SOC_LEDC_CHANNEL_NUM - 1)
-// EXPERIMENT: raised from the upstream default (400Hz) to 20kHz, matching another
-// project's own default backlight PWM frequency on this same board — low-frequency
-// backlight PWM is a known cause of noise coupling into a nearby capacitive touch
-// sensor's analog frontend, matching the reported "needs a firm press" symptom.
-#define PWM_FREQ_BCKL 20000
+// Reverted to the upstream default (400Hz): raising this to 20kHz (hoping to reduce PWM
+// noise coupling into the capacitive touch sensor) bricked a real unit's display
+// entirely — backlight stayed black and the chip watchdog-reset intermittently, with
+// networking/MQTT/web server unaffected (confirmed via bisection: reverting this one
+// line, with everything else left at HEAD, restored the display on that unit). Most
+// likely this unit's backlight driver circuitry can't handle the higher switching
+// frequency. Whatever touch-sensitivity benefit 20kHz might have offered on other units
+// isn't worth that risk.
+#define PWM_FREQ_BCKL 400
 #define PWM_BITS_BCKL 8
 #define PWM_MAX_BCKL ((1 << PWM_BITS_BCKL) - 1)
 
