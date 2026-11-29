@@ -159,6 +159,11 @@ int main() {
     // lv_screen_load() — without this it'd still show up in every screenshot below.
     lv_obj_clean(lv_layer_top());
 
+    screens::DebugOpenActionsMenu();
+    Settle();
+    WriteBmp((out_dir + "/06b_actions_menu_light.bmp").c_str());
+    lv_obj_clean(lv_layer_top());
+
     // Keep dark_mode in sync with the theme — some widgets read it directly.
     config::Store().Update([](config::AppConfig& c) { c.dark_mode = true; });
     theme::ApplyQuartzTheme(display, /*dark_mode=*/true);
