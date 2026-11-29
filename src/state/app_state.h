@@ -62,8 +62,9 @@ public:
     void SetNetworkReady(bool ready);
     bool IsNetworkReady() const;
 
-    // Shown on the settings screen alongside the mDNS hostname — .local doesn't resolve
-    // on every network/client, so the raw IP is a useful fallback.
+    // Shown alongside the mDNS hostname on first-boot setup (screen_setup_needed.cpp)
+    // and the "no chargepoint data" hint (screen_status.cpp) — .local doesn't resolve on
+    // every network/client, so the raw IP is a useful fallback.
     void SetIpAddress(const char* ip);
     void GetIpAddress(char* out, size_t out_size) const;
 

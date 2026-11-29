@@ -274,9 +274,7 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
         // however long the screen had already been idle-dimmed for, so the very next
         // ApplyScreenTimeout tick sees that same expired idle time and immediately dims
         // it straight back off again — this request is not a touch, so lvgl_port.cpp's
-        // own idle-timeout check would otherwise never learn the backlight is lit again
-        // (see screen_settings.cpp's OnBrightnessStep for the on-device equivalent, which
-        // doesn't need this: a slider tap is itself a real touch event already).
+        // own idle-timeout check would otherwise never learn the backlight is lit again.
         state::State().NoteTouch(millis());
         state::State().SetBacklightDimmed(false);
         board::SetBacklight(static_cast<uint8_t>(std::clamp<int>(body["brightness_pct"], 0, 100)));
@@ -298,7 +296,7 @@ bool HandleSetWebUiPin(AsyncWebServerRequest* request, JsonVariant& json) {
     const char* new_pin = body["pin"] | "";
     // The on-device keypad (ui::RequirePin) can only ever enter digits — a PIN
     // containing anything else, set here from a full keyboard, would lock the user out
-    // of the on-device settings screen/WiFi-reset with no way back short of reflashing.
+    // of the on-device WiFi-reset prompt with no way back short of reflashing.
     for (const char* p = new_pin; *p != '\0'; ++p) {
         if (!std::isdigit(static_cast<unsigned char>(*p))) {
             request->send(400, "application/json", "{\"error\":\"PIN darf nur aus Ziffern bestehen\"}");
