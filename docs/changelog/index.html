@@ -13,8 +13,30 @@
   <h1>Changelog</h1>
   <p class="subtitle">
     Alle Versionen in umgekehrter Reihenfolge — neueste zuerst. Die aktuell installierte
-    Version steht in den Geräteeinstellungen bzw. der Weboberfläche.
+    Version steht in der Weboberfläche.
   </p>
+
+  <section class="panel" id="v0-1-13">
+    <h2>0.1.13</h2>
+    <ul>
+      <li><strong>Fix:</strong> Ein in 0.1.12 geänderter Takt für die
+        Hintergrundbeleuchtungs-PWM konnte bei manchen Geräten dazu führen, dass das
+        Display komplett dunkel blieb und das Gerät gelegentlich neu startete. Zurück
+        auf einen sicheren Wert gestellt.</li>
+      <li><strong>Fix:</strong> Der Touchscreen reagierte an manchen Geräten ungenau
+        (Berührungen landeten leicht daneben, insbesondere bei kleineren
+        Bedienelementen) — eine fehlerhafte doppelte Koordinaten-Korrektur im
+        Touch-Treiber wurde behoben.</li>
+      <li>Die Einstellungsseite direkt am Gerät entfällt — Helligkeit,
+        Firmware-Update und WLAN-Zurücksetzen waren bereits vollständig über die
+        Weboberfläche nutzbar. Ein langes Antippen der Ladepunkt-Karte (bzw. des
+        Energiefluss-Felds bei mehreren Ladepunkten) öffnet weiterhin ein Menü für
+        Touch-Kalibrierung und WLAN-Zurücksetzen, auch ohne WLAN-Verbindung.</li>
+      <li>Für Diagnosezwecke: Die PWM-Taktfrequenz der Hintergrundbeleuchtung lässt sich
+        bei Bedarf über einen nicht in der Oberfläche angezeigten Diagnose-Endpunkt
+        live testen und speichern (siehe README, Abschnitt „Fehlerbehebung").</li>
+    </ul>
+  </section>
 
   <section class="panel" id="v0-1-12">
     <h2>0.1.12</h2>
