@@ -38,13 +38,20 @@ jobs:
         run: pip install -U platformio
 
       - name: Build firmware + filesystem image
+        # Each separate `pio run` invocation was observed (CI only, not local) to wipe
+        # artifacts the PREVIOUS invocation had just produced — order didn't matter,
+        # whichever ran first lost its files. Staging each invocation's output
+        # immediately, into a directory nothing else touches, sidesteps it.
         run: |
+          mkdir -p /tmp/release_artifacts
           pio run -t clean -e guition_4848s040c
-          pio run -e guition_4848s040c -t buildfs
-          # Last, deliberately: a separate `pio run` invocation after this one was
-          # observed to leave bootloader.bin/partitions.bin missing from this build dir
-          # on CI (not reproduced locally) — nothing may run after this one.
           pio run -e guition_4848s040c
+          cp .pio/build/guition_4848s040c/bootloader.bin \
+             .pio/build/guition_4848s040c/partitions.bin \
+             .pio/build/guition_4848s040c/firmware.bin \
+             /tmp/release_artifacts/
+          pio run -e guition_4848s040c -t buildfs
+          cp .pio/build/guition_4848s040c/littlefs.bin /tmp/release_artifacts/
 
       - name: Derive version from tag
         id: version
@@ -60,7 +67,7 @@ jobs:
       - name: Assemble release artifacts + manifests
         run: |
           python3 tools/release/merge_firmware.py \
-            --build-dir .pio/build/guition_4848s040c \
+            --build-dir /tmp/release_artifacts \
             --project-dir . \
             --version "${{ steps.version.outputs.version }}" \
             --base-url "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}" \
