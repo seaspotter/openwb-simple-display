@@ -118,6 +118,19 @@ void ConfigStore::Migrate(AppConfig& loaded_config, uint8_t from_version) {
         }
     }
 
+    // v9: touch_driver.cpp stopped letting esp32_smartdisplay rescale GT911 coordinates
+    // on units where that rescale was actually the bug (see gt911_auto_scale.h) — which
+    // changes the raw coordinate space CalibratedReadCb sees on exactly those units. A
+    // manual calibration saved under the old schema was fitted (by the 2-point wizard)
+    // to the *old* space, so applying its scale/offset now would mis-place or clamp
+    // touches to the panel edges instead of correcting them. There's no stored per-unit
+    // value this could use to migrate the old numbers forward — only reset and let
+    // lvgl_port.cpp's Init() fall back to the (now correct) auto-scale/identity check,
+    // same as a device that never calibrated, until the wizard is run again.
+    if (from_version < 9) {
+        loaded_config.touch_calibrated = false;
+    }
+
     loaded_config.schema_version = kCurrentSchemaVersion;
 }
 

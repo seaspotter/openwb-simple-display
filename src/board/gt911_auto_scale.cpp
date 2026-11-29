@@ -3,51 +3,40 @@
 #include <cstdint>
 
 #include <Arduino.h>
-#include <esp_lcd_panel_io.h>
 
 #include "board_pins.h"
-#include "gt911_i2c_io.h"
+#include "gt911_diag.h"
 #include "touch_driver.h"
-#include "util/logging.h"
 
 namespace board {
-namespace {
-
-constexpr char kTag[] = "gt911_auto_scale";
-// GT911_PRODUCT_ID_REG (0x8140) + 6: productId[4] (0x8140-0x8143) + fwId (0x8144-0x8145)
-// precede the resolution fields, per esp_touch_gt911.c's gt911_info struct layout.
-constexpr uint16_t kResolutionReg = 0x8146;
-
-} // namespace
 
 Gt911AutoScale DetectGt911AutoScale() {
     Gt911AutoScale result;
 
-    esp_lcd_panel_io_handle_t io = nullptr;
-    if (OpenGt911Io(&io) != ESP_OK || io == nullptr) {
-        util::LogWarn(kTag, "could not open a second I2C IO handle, skipping auto-scale check");
-        return result;
-    }
+    // touch_driver.cpp's EnsureTouchEventHooked() already cleared
+    // esp_lcd_touch_config_t::process_coordinates for this unit (confirmed, via
+    // ReadGt911Diag(), that its actual sensing output matches the panel) — nothing left
+    // to compensate for, and compensating anyway would reintroduce the exact precision
+    // bug this was built to fix. See gt911_auto_scale.h for the full history.
+    if (WasGt911RescaleDisabled()) return result;
 
-    uint8_t buf[4];
-    esp_err_t read_err = esp_lcd_panel_io_rx_param(io, kResolutionReg, buf, sizeof(buf));
-    esp_lcd_panel_io_del(io);
-    if (read_err != ESP_OK) {
-        util::LogWarn(kTag, "failed to read GT911 reported resolution, skipping auto-scale check");
-        return result;
-    }
-
-    uint16_t reported_x = static_cast<uint16_t>(buf[0]) | (static_cast<uint16_t>(buf[1]) << 8);
-    uint16_t reported_y = static_cast<uint16_t>(buf[2]) | (static_cast<uint16_t>(buf[3]) << 8);
-
-    if (reported_x == 0 || reported_y == 0 || (reported_x == kLcdWidth && reported_y == kLcdHeight)) {
+    // Falls through here only on a unit where that check didn't hold (diag read failed,
+    // or the chip's real sensing output genuinely doesn't match the panel) — the
+    // vendored process_coordinates rescale is still active for it, so compute the same
+    // compensating ratio as before, from the same (possibly-bogus, but that's the
+    // vendored library's own basis, not something to second-guess here) resolution
+    // field it itself keys off of.
+    Gt911Diag diag = ReadGt911Diag();
+    if (!diag.read_ok || diag.reported_resolution_x == 0 || diag.reported_resolution_y == 0 ||
+        (diag.reported_resolution_x == kLcdWidth && diag.reported_resolution_y == kLcdHeight)) {
         return result; // nothing to correct — identity, the common case for every other unit
     }
 
-    result.scale_x = static_cast<float>(reported_x) / static_cast<float>(kLcdWidth);
-    result.scale_y = static_cast<float>(reported_y) / static_cast<float>(kLcdHeight);
-    log_w("[gt911_auto_scale] reported=%ux%u panel=%dx%d -> scale_x=%.4f scale_y=%.4f", reported_x, reported_y,
-          kLcdWidth, kLcdHeight, result.scale_x, result.scale_y);
+    result.scale_x = static_cast<float>(diag.reported_resolution_x) / static_cast<float>(kLcdWidth);
+    result.scale_y = static_cast<float>(diag.reported_resolution_y) / static_cast<float>(kLcdHeight);
+    log_w("[gt911_auto_scale] reported=%ux%u panel=%dx%d -> scale_x=%.4f scale_y=%.4f",
+          diag.reported_resolution_x, diag.reported_resolution_y, kLcdWidth, kLcdHeight, result.scale_x,
+          result.scale_y);
     return result;
 }
 

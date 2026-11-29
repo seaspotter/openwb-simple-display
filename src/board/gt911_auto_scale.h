@@ -1,9 +1,3 @@
-// Automatically cancels esp32_smartdisplay's own GT911 coordinate rescale when it's
-// actively making touch coordinates wrong for this unit — see gt911_auto_scale.cpp for
-// the full story. Applied only as a fallback default when no one has run the on-device
-// 2-point calibration wizard yet (AppConfig::touch_calibrated still false) — a saved
-// manual calibration always takes priority, since it also corrects for real per-unit
-// physical digitizer alignment, which this can't know about.
 #pragma once
 
 #include "config/app_config.h"
@@ -15,27 +9,27 @@ struct Gt911AutoScale {
     float scale_y = 1.0f;
 };
 
-// Reads the GT911's own reported "native" resolution (GT911_PRODUCT_ID_REG, a separate,
-// read-only area from the chip's actual touch-sensing config) and, if it doesn't match
-// the panel's real size, returns the scale factor that exactly cancels
-// esp32_smartdisplay's own internal rescale for that mismatch.
+// Reads the GT911's own reported "native" resolution (a separate, read-only area from
+// the chip's actual touch-sensing config) and, on a unit where it doesn't match the
+// panel, returns the scale factor that cancels esp32_smartdisplay's own
+// gt911_process_coordinates() rescale for that mismatch — but only as a fallback. On
+// most units that mismatch is itself the actual root cause of reduced touch precision,
+// not something to compensate for: the chip's *actual* sensing output already matches
+// the panel (its writable X/Y_Output_Max config fields), and only that separate,
+// unrelated read-only area is wrong. gt911_process_coordinates() used it as an
+// integer-divide scale (e.g. raw * 480 / 1085) *before* this function's compensating
+// multiply ever ran, which throws away precision (collapsing raw_x's 480 possible values
+// down to ~212 distinct buckets on one confirmed unit) that multiplying back up
+// afterward can't recover — it corrects the average position, not the quantization.
+// touch_driver.cpp's EnsureTouchEventHooked() checks X/Y_Output_Max itself and, when it
+// matches the panel, clears process_coordinates directly on the touch handle instead —
+// see WasGt911RescaleDisabled(). This function defers to that: returns identity
+// immediately if it ran, and only falls through to the original
+// read-the-resolution-field-and-compensate logic below for a unit where it didn't (the
+// diag read failed, or that unit's real sensing output genuinely doesn't match the
+// panel) — i.e. unchanged pre-fix behavior for that case, not a new assumption.
 //
-// Confirmed live, on one misconfigured unit of this exact board: the chip's *actual*
-// sensing output already matches the panel correctly (its writable X/Y_Output_Max config
-// fields read 480x480, same as a known-good unit) — but a stale/incorrect value in this
-// separate read-only area (1085x600 on that unit) makes esp_touch_gt911.c's
-// gt911_read_info() think it needs to rescale, and gt911_process_coordinates() then
-// "corrects" an already-correct coordinate, shrinking it by roughly panel/reported
-// (≈480/1085 on X). Multiplying its output back up by reported/panel exactly cancels
-// that, recovering the original (correct) raw value. The resulting formula generalizes
-// to any future unit reporting a different wrong resolution, not just this one pair of
-// numbers — it was cross-checked against this unit's own manually-calibrated, working
-// scale (2.33/1.27 found empirically vs. 1085/480≈2.26 and 600/480=1.25 computed here;
-// the small remaining gap, plus that calibration's non-zero offset, is this specific
-// unit's real physical alignment — exactly what the 2-point wizard remains for).
-//
-// Returns {1.0, 1.0} (identity, a no-op) if the resolution already matches, or if the
-// read fails for any reason.
+// Returns {1.0, 1.0} (identity) if no correction is needed or possible.
 Gt911AutoScale DetectGt911AutoScale();
 
 // Applies cfg's saved manual calibration if it has one (touch_calibrated), or otherwise
