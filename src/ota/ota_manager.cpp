@@ -408,6 +408,7 @@ OtaPartitionDiag GetOtaPartitionDiag() {
         // header check, not a full content/CRC verification — esp_ota_ops.h's own flashing
         // path (not this diagnostic) is what actually guarantees a bad image won't boot.
         if (!g_install_in_progress) {
+            diag.other_inspected = true;
             esp_app_desc_t desc;
             if (esp_ota_get_partition_description(other, &desc) == ESP_OK &&
                 desc.magic_word == ESP_APP_DESC_MAGIC_WORD) {

@@ -59,6 +59,10 @@ struct OtaPartitionDiag {
 
     bool other_present = false;   // false only if the partition table has no second OTA slot
     char other_label[17] = "";
+    // false while an install is in progress (see GetOtaPartitionDiag's own comment on why
+    // reading the slot's contents isn't safe then) — distinct from other_image_valid being
+    // false because the slot really doesn't hold a bootable image: check this first.
+    bool other_inspected = false;
     bool other_image_valid = false; // app descriptor magic word checks out - a real, bootable image
     char other_build_date[32] = "";
     char other_state[16] = "";

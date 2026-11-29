@@ -10,14 +10,6 @@
 #include <Preferences.h>
 #endif
 
-#ifdef UNIT_TEST
-#define LOCK() ((void)0)
-#define UNLOCK() ((void)0)
-#else
-#define LOCK() xSemaphoreTake(mutex_, portMAX_DELAY)
-#define UNLOCK() xSemaphoreGive(mutex_)
-#endif
-
 namespace config {
 namespace {
 constexpr char kTag[] = "config_store";
@@ -27,7 +19,26 @@ constexpr char kBlobKey[] = "cfg";
 
 ConfigStore::ConfigStore() {
 #ifndef UNIT_TEST
-    mutex_ = xSemaphoreCreateMutex();
+    mutex_ = xSemaphoreCreateRecursiveMutex();
+    if (mutex_ == nullptr) {
+        // Nothing meaningful to recover into: every other method refuses outright (see
+        // Lock()) rather than proceed unsynchronized. Logged in case this is ever actually
+        // hit — in practice this allocation is tiny and failing it means the heap is
+        // already in serious trouble well beyond this one object.
+        util::LogError(kTag, "failed to allocate config mutex, config access will be refused");
+    }
+#endif
+}
+
+void ConfigStore::Lock() {
+#ifndef UNIT_TEST
+    if (mutex_ != nullptr) xSemaphoreTakeRecursive(mutex_, portMAX_DELAY);
+#endif
+}
+
+void ConfigStore::Unlock() {
+#ifndef UNIT_TEST
+    if (mutex_ != nullptr) xSemaphoreGiveRecursive(mutex_);
 #endif
 }
 
@@ -111,30 +122,17 @@ void ConfigStore::Migrate(AppConfig& loaded_config, uint8_t from_version) {
 }
 
 AppConfig ConfigStore::Get() {
-    LOCK();
-    bool need_load = !loaded_;
-    UNLOCK();
-
-    if (need_load) {
-        // Done without the lock held: this hits NVS flash I/O, which could otherwise
-        // starve every other task's Get()/Save() call for the duration.
-        AppConfig loaded = LoadFromNvs();
-        LOCK();
-        // Double-checked: two tasks can both have seen need_load == true and both loaded
-        // from NVS independently (redundant work, not a correctness problem on its own),
-        // but only the first one to re-acquire the lock here should actually win —
-        // otherwise a second Save() landing between the two loads could be clobbered by
-        // the second, stale load clobbering it back.
-        if (!loaded_) {
-            cached_ = loaded;
-            loaded_ = true;
-        }
-        UNLOCK();
+    Lock();
+    // LoadFromNvs() runs with the lock held — see Lock()'s own comment on why that's the
+    // right trade for this store (a real mutex, not a spinlock, and config access is rare
+    // enough that briefly blocking a concurrent Get()/Save() during the one-time initial
+    // load is cheap next to the alternative of two tasks racing to load independently).
+    if (!loaded_) {
+        cached_ = LoadFromNvs();
+        loaded_ = true;
     }
-
-    LOCK();
     AppConfig copy = cached_;
-    UNLOCK();
+    Unlock();
     return copy;
 }
 
@@ -142,14 +140,14 @@ void ConfigStore::Save(const AppConfig& new_config) {
     AppConfig to_store = new_config;
     to_store.schema_version = kCurrentSchemaVersion;
 
-    LOCK();
+    // Cache update AND the NVS write happen under the SAME continuous lock hold — see
+    // Lock()'s own comment: letting another Save() start in between (as an earlier
+    // version did, releasing the lock before the NVS write) let two concurrent saves
+    // finish their NVS writes out of order with their cache updates, silently reverting
+    // to older settings — including the web UI PIN — after a reboot.
+    Lock();
     cached_ = to_store;
     loaded_ = true;
-    UNLOCK();
-
-    // NVS write happens outside the lock, from `to_store` (a local copy independent of
-    // `cached_`) — so a concurrent Get() never blocks on flash I/O, and never sees a
-    // half-written `cached_` either, since that assignment above already completed.
 #ifndef UNIT_TEST
     Preferences prefs;
     if (prefs.begin(kNamespace, /*readOnly=*/false)) {
@@ -159,6 +157,7 @@ void ConfigStore::Save(const AppConfig& new_config) {
         util::LogError(kTag, "failed to open NVS namespace for write");
     }
 #endif
+    Unlock();
 }
 
 void ConfigStore::ResetToDefaults() { Save(DefaultConfig()); }

@@ -28,6 +28,25 @@ namespace {
 constexpr const char* kMasked = "********";
 constexpr char kTag[] = "api_routes";
 
+// MQTT-sourced strings (vehicle name, chargemode, state/fault text) end up interpolated
+// directly into the plain-text diagnose log — an embedded newline in one of those would
+// let it masquerade as a separate, fabricated log line to whoever reads the download.
+// Replaces newlines/carriage-returns with a space and drops other non-printable bytes;
+// truncates to out_size - 1 like any bounded copy.
+void SanitizeForLogLine(const char* in, char* out, size_t out_size) {
+    size_t out_i = 0;
+    for (size_t in_i = 0; in[in_i] != '\0' && out_i + 1 < out_size; ++in_i) {
+        char c = in[in_i];
+        if (c == '\n' || c == '\r') {
+            out[out_i++] = ' ';
+        } else if (static_cast<unsigned char>(c) >= 0x20) {
+            out[out_i++] = c;
+        }
+        // other control characters (< 0x20, not \n/\r) are dropped entirely
+    }
+    out[out_i] = '\0';
+}
+
 // Global, not per-IP: this device has one legitimate user at a time, so the simplicity
 // of a single shared counter outweighs tracking individual source addresses. Not a
 // hardened enterprise control, just enough to turn "guess PINs all day over WiFi" into
@@ -400,6 +419,7 @@ void HandleGetDebug(AsyncWebServerRequest* request) {
     doc["ota_running_build"] = ota_diag.running_build_date;
     doc["ota_other_present"] = ota_diag.other_present;
     doc["ota_other_label"] = ota_diag.other_label;
+    doc["ota_other_inspected"] = ota_diag.other_inspected;
     doc["ota_other_image_valid"] = ota_diag.other_image_valid;
     doc["ota_other_build"] = ota_diag.other_build_date;
     doc["ota_other_state"] = ota_diag.other_state;
@@ -457,14 +477,8 @@ void HandleGetDebug(AsyncWebServerRequest* request) {
         openwb::ChargepointStatus cp = state::State().GetChargepointStatus(i);
         if (!cp.valid) continue;
         JsonObject obj = chargepoints.add<JsonObject>();
-        obj["id"] = cp.id;
+        WriteChargepointJson(obj, cp); // includes state_str/fault_str — see its own fields
         obj["age_s"] = (millis() - cp.last_update_ms) / 1000;
-        obj["plugged"] = cp.plugged;
-        obj["charging"] = cp.charging;
-        obj["power_w"] = cp.power_w;
-        obj["chargemode"] = cp.chargemode;
-        obj["connected_vehicle_name"] = cp.connected_vehicle_name;
-        obj["soc_percent"] = cp.soc_percent;
     }
 
     SendJson(request, doc);
@@ -500,10 +514,10 @@ void HandleGetDebugLog(AsyncWebServerRequest* request) {
     body += line;
     snprintf(line, sizeof(line), "WLAN %d dBm, Kanal %d\n", WiFi.RSSI(), WiFi.channel());
     body += line;
-    snprintf(line, sizeof(line), "RAM frei %u, minimal %u, größter Block %u; PSRAM frei %u\n", ESP.getFreeHeap(),
-             ESP.getMinFreeHeap(),
+    snprintf(line, sizeof(line), "RAM frei %u/%u, minimal %u, größter Block %u; PSRAM frei %u/%u\n",
+             ESP.getFreeHeap(), ESP.getHeapSize(), ESP.getMinFreeHeap(),
              static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
-             ESP.getPsramSize() > 0 ? ESP.getFreePsram() : 0);
+             ESP.getPsramSize() > 0 ? ESP.getFreePsram() : 0, ESP.getPsramSize());
     body += line;
     snprintf(line, sizeof(line), "Chip %s, %.1f °C, Flash %u Byte\n", ESP.getChipModel(), temperatureRead(),
              ESP.getFlashChipSize());
@@ -514,9 +528,11 @@ void HandleGetDebugLog(AsyncWebServerRequest* request) {
              ota_diag.running_state, ota_diag.running_build_date);
     body += line;
     if (ota_diag.other_present) {
-        snprintf(line, sizeof(line), "Anderer Firmware-Platz (%s): %s, Zustand %s, gebaut %s\n",
-                 ota_diag.other_label, ota_diag.other_image_valid ? "startfähiges Image" : "kein gültiges Image",
-                 ota_diag.other_state, ota_diag.other_build_date);
+        const char* image_status = !ota_diag.other_inspected
+                                        ? "nicht geprüft (Installation läuft)"
+                                        : (ota_diag.other_image_valid ? "startfähiges Image" : "kein gültiges Image");
+        snprintf(line, sizeof(line), "Anderer Firmware-Platz (%s): %s, Zustand %s, gebaut %s\n", ota_diag.other_label,
+                 image_status, ota_diag.other_state, ota_diag.other_build_date);
         body += line;
     }
     body += "\n";
@@ -572,11 +588,29 @@ void HandleGetDebugLog(AsyncWebServerRequest* request) {
     for (uint8_t i = 0; i < cfg.chargepoint_count; ++i) {
         openwb::ChargepointStatus cp = state::State().GetChargepointStatus(i);
         if (!cp.valid) continue;
+        // chargemode/connected_vehicle_name/state_str/fault_str all ultimately come from
+        // openWB over MQTT, not from this device — sanitized before going into the log so
+        // an embedded newline in one can't masquerade as a separate, fabricated log line.
+        char vehicle[sizeof(cp.connected_vehicle_name)];
+        SanitizeForLogLine(cp.connected_vehicle_name, vehicle, sizeof(vehicle));
+        char chargemode[sizeof(cp.chargemode)];
+        SanitizeForLogLine(cp.chargemode, chargemode, sizeof(chargemode));
         snprintf(line, sizeof(line),
                  "  Ladepunkt %u (vor %lus): angesteckt %s, lädt %s, %.0f W, Modus %s, Fahrzeug \"%s\" (%.0f%%)\n",
                  cp.id, static_cast<unsigned long>((millis() - cp.last_update_ms) / 1000),
-                 cp.plugged ? "ja" : "nein", cp.charging ? "ja" : "nein", cp.power_w, cp.chargemode,
-                 cp.connected_vehicle_name, cp.soc_percent);
+                 cp.plugged ? "ja" : "nein", cp.charging ? "ja" : "nein", cp.power_w, chargemode, vehicle,
+                 cp.soc_percent);
+        body += line;
+
+        if (cp.fault_state != 0) {
+            char fault[sizeof(cp.fault_str)];
+            SanitizeForLogLine(cp.fault_str, fault, sizeof(fault));
+            snprintf(line, sizeof(line), "    Fehler %u: %s\n", cp.fault_state, fault);
+            body += line;
+        }
+        char state_str[sizeof(cp.state_str)];
+        SanitizeForLogLine(cp.state_str, state_str, sizeof(state_str));
+        snprintf(line, sizeof(line), "    %s\n", state_str);
         body += line;
     }
     body += "\n----\n";

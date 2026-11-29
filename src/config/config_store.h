@@ -28,15 +28,27 @@ public:
     // changes.
     AppConfig Get();
 
-    // Replaces the in-memory config and persists it to NVS immediately.
+    // Replaces the in-memory config and persists it to NVS immediately. Both the cache
+    // update and the NVS write happen under one continuous lock hold (see Lock()'s own
+    // comment on why this is correct, not just "safe enough").
     void Save(const AppConfig& config);
 
-    // Copies Get(), applies `mutator`, saves — for a single-field change.
+    // Copies Get(), applies `mutator`, saves — for a single-field change. The whole
+    // read-modify-write-save sequence happens under ONE lock acquisition (via the
+    // recursive mutex: Lock() here, then Get()/Save() each lock again from inside it,
+    // which only nests rather than deadlocking or allowing another task in between).
+    // Without that, two Update() calls on different fields from two tasks could each read
+    // the same starting snapshot, and whichever Save() lands second would silently discard
+    // the other task's change — not just a diagnostic nicety, a real way to lose a setting
+    // (confirmed possible with the field-granular design: every Update() call rewrites the
+    // *entire* struct, not just its own field).
     template <typename Mutator>
     void Update(Mutator mutator) {
+        Lock();
         AppConfig updated = Get();
         mutator(updated);
         Save(updated);
+        Unlock();
     }
 
     void ResetToDefaults();
@@ -49,21 +61,38 @@ public:
 
 private:
     // Does the actual NVS read + migration and returns the result — deliberately free of
-    // any lock or member access, since it does blocking flash I/O that must never run
-    // inside a critical section, and must never be called while mutex_ is held.
+    // any lock or member access; callers do the actual flash I/O while already holding
+    // the lock (see Lock()'s own comment on why that's correct here, unlike a spinlock).
     AppConfig LoadFromNvs();
     void Migrate(AppConfig& config, uint8_t from_version);
+
+    // A real (recursive) mutex, not a critical section (portENTER_CRITICAL): Save() does
+    // blocking NVS flash I/O, which a critical section — which disables the scheduler on
+    // this core — must never wrap. Held across the ENTIRE body of Get()/Save(), including
+    // the NVS write, not released in between: an earlier version released it before the
+    // NVS write to avoid blocking other readers during flash I/O, but that let two
+    // concurrent Save() calls finish their NVS writes in a different order than their
+    // cache updates, so the persisted config on disk could end up reverted to the older
+    // of the two after a reboot — settings (including the web UI PIN) silently reverting.
+    // Config writes are rare, user-triggered events, not a hot path, so the brief
+    // contention cost of holding the lock through the NVS write is the right trade here.
+    // Recursive specifically so Update() can take it once for its whole read-modify-write
+    // sequence while still calling the public Get()/Save() (which also lock) without
+    // deadlocking against itself.
+    void Lock();
+    void Unlock();
 
     bool loaded_ = false;
     AppConfig cached_{};
 
 #ifdef UNIT_TEST
     // No FreeRTOS on host builds (see AppState's own PortMux for the same reasoning) and
-    // native_test is single-threaded anyway, so there's nothing to actually lock.
+    // native_test is single-threaded anyway, so Lock()/Unlock() are no-ops there.
 #else
-    // A real mutex, not a critical section (portENTER_CRITICAL): Save() does blocking NVS
-    // flash I/O, which a critical section (which disables the scheduler) must never wrap.
-    SemaphoreHandle_t mutex_;
+    // nullptr until a successful xSemaphoreCreateRecursiveMutex() in the constructor;
+    // Lock()/Unlock() check for this and refuse rather than handing FreeRTOS a null handle
+    // (undefined behavior) if that allocation ever failed.
+    SemaphoreHandle_t mutex_ = nullptr;
 #endif
 };
 
