@@ -5,12 +5,14 @@
 #include <lvgl.h>
 
 #include "board_pins.h"
+#include "gt911_diag.h"
 #include "state/app_state.h"
 
 namespace board {
 namespace {
 
 bool g_touch_event_hooked = false;
+bool g_gt911_rescale_disabled = false;
 lv_indev_read_cb_t g_original_read_cb = nullptr;
 
 float g_scale_x = 1.0f;
@@ -129,12 +131,28 @@ void EnsureTouchEventHooked() {
             // compensating multiply ever sees it — the multiply corrects the average
             // position back, but can't recover what the integer divide already rounded
             // away. Clearing it here, in our own code rather than patching the vendored
-            // file, means raw coordinates reach LVGL unmodified on every unit, correction
-            // or not — the touch chip's own writable output-max config already matches
-            // the panel (confirmed live), so there was never anything to correct here.
-            esp_lcd_touch_handle_t touch_handle =
-                static_cast<esp_lcd_touch_handle_t>(lv_indev_get_user_data(indev));
-            if (touch_handle != nullptr) touch_handle->config.process_coordinates = nullptr;
+            // file, means raw coordinates reach LVGL unmodified instead.
+            //
+            // Only safe to do when the chip's *actual* sensing output (X/Y_Output_Max —
+            // writable config, not the bogus read-only resolution field above) already
+            // matches the panel, confirmed per-unit via ReadGt911Diag() rather than
+            // assumed: a unit whose real sensing area genuinely differs from the panel
+            // still needs process_coordinates' correction (even if, on this chip
+            // revision, it has to derive its ratio from the same bogus register — that's
+            // this vendored library's problem to fix, not a regression this introduces).
+            // Falls back to leaving the vendored correction in place — today's unchanged
+            // behavior — if the diag read fails for any reason, rather than guessing.
+            Gt911Diag diag = ReadGt911Diag();
+            bool native_output_matches_panel =
+                diag.read_ok && diag.x_output_max == kLcdWidth && diag.y_output_max == kLcdHeight;
+            if (native_output_matches_panel) {
+                esp_lcd_touch_handle_t touch_handle =
+                    static_cast<esp_lcd_touch_handle_t>(lv_indev_get_user_data(indev));
+                if (touch_handle != nullptr) {
+                    touch_handle->config.process_coordinates = nullptr;
+                    g_gt911_rescale_disabled = true;
+                }
+            }
         }
     }
     g_touch_event_hooked = true;
@@ -185,5 +203,7 @@ bool PollRawTouchPress(int32_t* out_x, int32_t* out_y) {
     *out_y = g_raw_y;
     return true;
 }
+
+bool WasGt911RescaleDisabled() { return g_gt911_rescale_disabled; }
 
 } // namespace board
