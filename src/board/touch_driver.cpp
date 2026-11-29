@@ -1,6 +1,7 @@
 #include "touch_driver.h"
 
 #include <Arduino.h>
+#include <esp_lcd_touch.h>
 #include <lvgl.h>
 
 #include "board_pins.h"
@@ -118,6 +119,22 @@ void EnsureTouchEventHooked() {
             // without that library needing to know about it.
             g_original_read_cb = lv_indev_get_read_cb(indev);
             lv_indev_set_read_cb(indev, CalibratedReadCb);
+
+            // On some units, the GT911 reports a bogus "native resolution" (a separate,
+            // read-only area from its actual sensing config — see gt911_auto_scale.h)
+            // that makes esp_touch_gt911.c install its own process_coordinates rescale:
+            // raw_x * panel_width / reported_width, via integer division. That throws
+            // away precision (raw_x can only land on one of panel_width/reported_width's
+            // worth of distinct buckets afterward) before gt911_auto_scale.cpp's
+            // compensating multiply ever sees it — the multiply corrects the average
+            // position back, but can't recover what the integer divide already rounded
+            // away. Clearing it here, in our own code rather than patching the vendored
+            // file, means raw coordinates reach LVGL unmodified on every unit, correction
+            // or not — the touch chip's own writable output-max config already matches
+            // the panel (confirmed live), so there was never anything to correct here.
+            esp_lcd_touch_handle_t touch_handle =
+                static_cast<esp_lcd_touch_handle_t>(lv_indev_get_user_data(indev));
+            if (touch_handle != nullptr) touch_handle->config.process_coordinates = nullptr;
         }
     }
     g_touch_event_hooked = true;
