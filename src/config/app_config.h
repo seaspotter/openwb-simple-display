@@ -12,7 +12,7 @@ namespace config {
 // Load() reads the overlapping byte prefix regardless, so a field add/remove still
 // requires fields to only ever be appended at the end of this struct, never reordered
 // or resized, or older devices' saved bytes would land in the wrong field on upgrade.
-inline constexpr uint8_t kCurrentSchemaVersion = 9; // v9: touch_calibrated reset on upgrade (GT911 rescale fix)
+inline constexpr uint8_t kCurrentSchemaVersion = 8; // v8: added touch_calibrated
 
 enum class DarkModeSchedule : uint8_t {
     kManual = 0,       // "Darstellung" dropdown is the only thing that sets dark_mode

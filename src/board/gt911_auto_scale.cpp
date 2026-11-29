@@ -26,8 +26,12 @@ Gt911AutoScale DetectGt911AutoScale() {
     // compensating ratio as before, from the same (possibly-bogus, but that's the
     // vendored library's own basis, not something to second-guess here) resolution
     // field it itself keys off of.
+    // resolution_read_ok, not read_ok: that combined flag also requires the separate
+    // config-block read (Touch_Level etc., irrelevant here) to have succeeded, which
+    // would needlessly skip this compensation on nothing more than a transient failure
+    // of a read this function doesn't even use.
     Gt911Diag diag = ReadGt911Diag();
-    if (!diag.read_ok || diag.reported_resolution_x == 0 || diag.reported_resolution_y == 0 ||
+    if (!diag.resolution_read_ok || diag.reported_resolution_x == 0 || diag.reported_resolution_y == 0 ||
         (diag.reported_resolution_x == kLcdWidth && diag.reported_resolution_y == kLcdHeight)) {
         return result; // nothing to correct — identity, the common case for every other unit
     }
@@ -41,7 +45,17 @@ Gt911AutoScale DetectGt911AutoScale() {
 }
 
 void ApplyCalibrationOrAutoScale(const config::AppConfig& cfg) {
-    if (cfg.touch_calibrated) {
+    // A saved manual calibration fitted (by the 2-point wizard) before this unit's
+    // process_coordinates rescale was disabled was fitted to that *old* coordinate
+    // space — applying its scale/offset now, when raw coordinates reach here unmodified
+    // instead, would mis-place or clamp touches to the panel edges rather than correct
+    // them. WasGt911RescaleDisabled() reflects this unit's actual, current state (set
+    // fresh every boot by SetTouchRotation(), which always runs before this), not
+    // whatever was true when the calibration was saved, so this correctly distrusts a
+    // stale fit and falls back to the (now-correct) auto-scale/identity check below —
+    // while a unit whose rescale was NOT disabled (nothing about its coordinate space
+    // changed) keeps trusting its still-valid saved calibration exactly as before.
+    if (cfg.touch_calibrated && !WasGt911RescaleDisabled()) {
         ApplyTouchCalibration(cfg.touch_scale_x, cfg.touch_offset_x, cfg.touch_scale_y, cfg.touch_offset_y);
     } else {
         Gt911AutoScale auto_scale = DetectGt911AutoScale();

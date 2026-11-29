@@ -142,9 +142,14 @@ void EnsureTouchEventHooked() {
             // this vendored library's problem to fix, not a regression this introduces).
             // Falls back to leaving the vendored correction in place — today's unchanged
             // behavior — if the diag read fails for any reason, rather than guessing.
+            // config_read_ok, not read_ok: this only needs X/Y_Output_Max, from the
+            // config-block read — read_ok would also require the separate resolution
+            // read (irrelevant here) to have succeeded, needlessly leaving the vendored
+            // correction active on nothing more than a transient failure of a read this
+            // check doesn't even use.
             Gt911Diag diag = ReadGt911Diag();
             bool native_output_matches_panel =
-                diag.read_ok && diag.x_output_max == kLcdWidth && diag.y_output_max == kLcdHeight;
+                diag.config_read_ok && diag.x_output_max == kLcdWidth && diag.y_output_max == kLcdHeight;
             if (native_output_matches_panel) {
                 esp_lcd_touch_handle_t touch_handle =
                     static_cast<esp_lcd_touch_handle_t>(lv_indev_get_user_data(indev));

@@ -8,7 +8,14 @@
 namespace board {
 
 struct Gt911Diag {
+    // True only if BOTH reads below succeeded — kept as the single at-a-glance flag the
+    // debug log already shows. The two reads are independent I2C transactions though
+    // (see ReadGt911Diag()), so code that only needs one half checks resolution_read_ok
+    // or config_read_ok specifically instead: a transient failure of the OTHER read
+    // shouldn't also throw away perfectly good data the caller doesn't even use.
     bool read_ok = false;
+    bool resolution_read_ok = false;
+    bool config_read_ok = false;
     char product_id[5] = "";
     uint16_t firmware_id = 0;
     uint16_t reported_resolution_x = 0;
