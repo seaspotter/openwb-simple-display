@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include <esp_lcd_panel_io.h>
+#include <esp_touch_gt911.h>
 
 #include "gt911_i2c_io.h"
 
@@ -43,6 +44,7 @@ Gt911Diag ReadGt911Diag() {
     result.y_output_max = ReadU16Le(&cfg_block[3]);
     result.touch_level = cfg_block[0x8053 - 0x8047];
     result.screen_leave_level = cfg_block[0x8054 - 0x8047];
+    result.i2c_address = GT911_IO_I2C_CONFIG_DEV_ADDR;
     result.read_ok = true;
     return result;
 }

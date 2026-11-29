@@ -67,6 +67,32 @@ bool AppState::IsMqttConnected() const {
     return copy;
 }
 
+void AppState::IncrementWifiDisconnectCount() {
+    LOCK(&lock_);
+    wifi_disconnect_count_++;
+    UNLOCK(&lock_);
+}
+
+uint32_t AppState::GetWifiDisconnectCount() const {
+    LOCK(&lock_);
+    uint32_t copy = wifi_disconnect_count_;
+    UNLOCK(&lock_);
+    return copy;
+}
+
+void AppState::SetBacklightDimmed(bool dimmed) {
+    LOCK(&lock_);
+    backlight_dimmed_ = dimmed;
+    UNLOCK(&lock_);
+}
+
+bool AppState::IsBacklightDimmed() const {
+    LOCK(&lock_);
+    bool copy = backlight_dimmed_;
+    UNLOCK(&lock_);
+    return copy;
+}
+
 void AppState::SetProvisioningActive(bool active) {
     LOCK(&lock_);
     provisioning_active_ = active;

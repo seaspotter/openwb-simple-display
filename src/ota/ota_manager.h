@@ -49,4 +49,21 @@ const char* InstallFailureReason();
 // Idempotent. If never called, an unexpected reboot reverts to the previous OTA slot.
 void MarkAppValidAfterSuccessfulBoot();
 
+// What's in each OTA slot right now — for the diagnose log, not used by OTA logic itself
+// (which reads this straight from esp_ota_ops.h where it actually needs to act on it).
+struct OtaPartitionDiag {
+    char running_label[17] = "";
+    char running_state[16] = ""; // "valid" | "pending_verify" | ... — see ResetReasonToString's
+                                  // sibling in api_routes.cpp for the matching string table
+    char running_build_date[32] = ""; // "<date> <time>" from the embedded app descriptor
+
+    bool other_present = false;   // false only if the partition table has no second OTA slot
+    char other_label[17] = "";
+    bool other_image_valid = false; // app descriptor magic word checks out - a real, bootable image
+    char other_build_date[32] = "";
+    char other_state[16] = "";
+};
+
+OtaPartitionDiag GetOtaPartitionDiag();
+
 } // namespace ota

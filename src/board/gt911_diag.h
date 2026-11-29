@@ -19,6 +19,7 @@ struct Gt911Diag {
     uint16_t y_output_max = 0;
     uint8_t touch_level = 0;
     uint8_t screen_leave_level = 0;
+    uint8_t i2c_address = 0;
 };
 
 Gt911Diag ReadGt911Diag();

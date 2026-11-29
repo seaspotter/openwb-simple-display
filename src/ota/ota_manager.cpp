@@ -364,4 +364,59 @@ void MarkAppValidAfterSuccessfulBoot() {
     }
 }
 
+namespace {
+const char* OtaImgStateToString(esp_ota_img_states_t state) {
+    switch (state) {
+    case ESP_OTA_IMG_NEW: return "new";
+    case ESP_OTA_IMG_PENDING_VERIFY: return "pending_verify";
+    case ESP_OTA_IMG_VALID: return "valid";
+    case ESP_OTA_IMG_INVALID: return "invalid";
+    case ESP_OTA_IMG_ABORTED: return "aborted";
+    case ESP_OTA_IMG_UNDEFINED: return "undefined";
+    default: return "unknown";
+    }
+}
+} // namespace
+
+OtaPartitionDiag GetOtaPartitionDiag() {
+    OtaPartitionDiag diag;
+
+    const esp_partition_t* running = esp_ota_get_running_partition();
+    if (running != nullptr) {
+        strlcpy(diag.running_label, running->label, sizeof(diag.running_label));
+        esp_ota_img_states_t state;
+        if (esp_ota_get_state_partition(running, &state) == ESP_OK) {
+            strlcpy(diag.running_state, OtaImgStateToString(state), sizeof(diag.running_state));
+        }
+        esp_app_desc_t desc;
+        if (esp_ota_get_partition_description(running, &desc) == ESP_OK) {
+            snprintf(diag.running_build_date, sizeof(diag.running_build_date), "%s %s", desc.date, desc.time);
+        }
+    }
+
+    // Skipped entirely during an active install: that's the one time this partition's
+    // contents are actually being erased/rewritten on another task, and a descriptor read
+    // caught mid-write could pass the magic-word check against a partial header and
+    // falsely report a half-flashed slot as a valid, bootable image.
+    const esp_partition_t* other =
+        g_install_in_progress ? nullptr : esp_ota_get_next_update_partition(nullptr);
+    if (other != nullptr && (running == nullptr || other->address != running->address)) {
+        diag.other_present = true;
+        strlcpy(diag.other_label, other->label, sizeof(diag.other_label));
+
+        esp_app_desc_t desc;
+        if (esp_ota_get_partition_description(other, &desc) == ESP_OK && desc.magic_word == ESP_APP_DESC_MAGIC_WORD) {
+            diag.other_image_valid = true;
+            snprintf(diag.other_build_date, sizeof(diag.other_build_date), "%s %s", desc.date, desc.time);
+        }
+
+        esp_ota_img_states_t state;
+        if (esp_ota_get_state_partition(other, &state) == ESP_OK) {
+            strlcpy(diag.other_state, OtaImgStateToString(state), sizeof(diag.other_state));
+        }
+    }
+
+    return diag;
+}
+
 } // namespace ota

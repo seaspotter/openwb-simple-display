@@ -8,6 +8,7 @@
 #include <LittleFS.h>
 #include <WiFi.h>
 
+#include <esp_heap_caps.h>
 #include <esp_system.h>
 
 #include "app_config_build.h"
@@ -244,6 +245,10 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
 
     if (body["brightness_pct"].is<int>()) {
         board::SetBacklight(static_cast<uint8_t>(std::clamp<int>(body["brightness_pct"], 0, 100)));
+        // See screen_settings.cpp's OnBrightnessStep for why this needs saying explicitly
+        // here too: this request is not a touch, so lvgl_port.cpp's own idle-timeout check
+        // never sees it and wouldn't otherwise learn the backlight is lit again.
+        state::State().SetBacklightDimmed(false);
     }
     // Caller sends the response; CheckAuth() already did on failure.
     return true;
@@ -382,9 +387,38 @@ void HandleGetDebug(AsyncWebServerRequest* request) {
     JsonDocument doc;
     PopulateBasicInfo(doc);
     doc["reset_reason"] = ResetReasonToString(esp_reset_reason());
+    doc["min_free_heap"] = ESP.getMinFreeHeap();
+    doc["largest_free_block"] = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    doc["idf_version"] = ESP.getSdkVersion();
+    doc["arduino_core_version"] = ESP_ARDUINO_VERSION_STR;
+    doc["wifi_disconnect_count"] = state::State().GetWifiDisconnectCount();
+    doc["wifi_channel"] = WiFi.channel();
+
+    ota::OtaPartitionDiag ota_diag = ota::GetOtaPartitionDiag();
+    doc["ota_running_label"] = ota_diag.running_label;
+    doc["ota_running_state"] = ota_diag.running_state;
+    doc["ota_running_build"] = ota_diag.running_build_date;
+    doc["ota_other_present"] = ota_diag.other_present;
+    doc["ota_other_label"] = ota_diag.other_label;
+    doc["ota_other_image_valid"] = ota_diag.other_image_valid;
+    doc["ota_other_build"] = ota_diag.other_build_date;
+    doc["ota_other_state"] = ota_diag.other_state;
 
     const config::AppConfig& cfg = config::Store().Get();
     doc["rotation"] = cfg.rotation;
+    doc["brightness_pct"] = cfg.brightness_pct;
+    doc["backlight_dimmed"] = state::State().IsBacklightDimmed();
+    doc["screen_timeout_s"] = cfg.screen_timeout_s;
+    doc["dark_mode"] = cfg.dark_mode;
+    doc["dark_mode_schedule"] = cfg.dark_mode_schedule;
+    doc["sleep_schedule_enabled"] = cfg.sleep_schedule_enabled;
+    doc["web_ui_pin_set"] = cfg.web_ui_pin[0] != '\0';
+    doc["mqtt_host_set"] = cfg.mqtt_host[0] != '\0';
+    doc["mqtt_port"] = cfg.mqtt_port;
+    doc["mqtt_use_tls"] = cfg.mqtt_use_tls;
+    doc["chargepoint_count"] = cfg.chargepoint_count;
+    doc["ota_auto_check"] = cfg.ota_auto_check;
+    doc["ota_auto_install"] = cfg.ota_auto_install;
     doc["touch_calibrated"] = cfg.touch_calibrated;
     doc["touch_scale_x"] = cfg.touch_scale_x;
     doc["touch_offset_x"] = cfg.touch_offset_x;
@@ -403,16 +437,116 @@ void HandleGetDebug(AsyncWebServerRequest* request) {
     doc["gt911_y_output_max"] = gt911.y_output_max;
     doc["gt911_touch_level"] = gt911.touch_level;
     doc["gt911_screen_leave_level"] = gt911.screen_leave_level;
+    doc["gt911_i2c_address"] = gt911.i2c_address;
 
     SendJson(request, doc);
 }
 
-// Plain text, not JSON — meant to be downloaded and pasted/attached to a bug report.
+// Plain text, not JSON — meant to be downloaded and pasted/attached to a bug report as-is,
+// so it carries every fact /api/debug does (plus a live openWB snapshot the JSON endpoint
+// doesn't bother with) up front, rather than making whoever reads it fetch that separately.
+// No secrets: broker host/credentials/WiFi SSID are deliberately left out, same bar as
+// /api/debug's own fields.
 void HandleGetDebugLog(AsyncWebServerRequest* request) {
     if (!CheckAuth(request)) return;
-    char buf[4096];
-    util::ReadDebugLog(buf, sizeof(buf));
-    AsyncWebServerResponse* response = request->beginResponse(200, "text/plain", buf);
+
+    const config::AppConfig& cfg = config::Store().Get();
+    board::Gt911Diag gt911 = board::ReadGt911Diag();
+    ota::OtaPartitionDiag ota_diag = ota::GetOtaPartitionDiag();
+
+    String body;
+    // Header is ~900 bytes worst case, up to kMaxChargepoints lines of ~120 bytes each,
+    // plus the full 4096-byte log tail appended at the end — sized for all of it at once
+    // so this doesn't repeatedly grow/copy on a memory-constrained web-server task.
+    body.reserve(900 + config::AppConfig::kMaxChargepoints * 120 + 4096);
+    char line[384];
+
+    snprintf(line, sizeof(line), "%s %s\n", PROJECT_NAME, FW_VERSION);
+    body += line;
+    snprintf(line, sizeof(line), "Gebaut: %s, ESP-IDF %s, Arduino %s\n", ota_diag.running_build_date,
+             ESP.getSdkVersion(), ESP_ARDUINO_VERSION_STR);
+    body += line;
+    snprintf(line, sizeof(line), "Laufzeit %lus, Neustartgrund %s, Trennungen %u\n",
+             static_cast<unsigned long>(millis() / 1000), ResetReasonToString(esp_reset_reason()),
+             static_cast<unsigned>(state::State().GetWifiDisconnectCount()));
+    body += line;
+    snprintf(line, sizeof(line), "WLAN %d dBm, Kanal %d\n", WiFi.RSSI(), WiFi.channel());
+    body += line;
+    snprintf(line, sizeof(line), "RAM frei %u, minimal %u, größter Block %u; PSRAM frei %u\n", ESP.getFreeHeap(),
+             ESP.getMinFreeHeap(),
+             static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+             ESP.getPsramSize() > 0 ? ESP.getFreePsram() : 0);
+    body += line;
+    snprintf(line, sizeof(line), "Chip %s, %.1f °C, Flash %u Byte\n", ESP.getChipModel(), temperatureRead(),
+             ESP.getFlashChipSize());
+    body += line;
+    body += "\n";
+
+    snprintf(line, sizeof(line), "Laufende Firmware (%s): Zustand %s, gebaut %s\n", ota_diag.running_label,
+             ota_diag.running_state, ota_diag.running_build_date);
+    body += line;
+    if (ota_diag.other_present) {
+        snprintf(line, sizeof(line), "Anderer Firmware-Platz (%s): %s, Zustand %s, gebaut %s\n",
+                 ota_diag.other_label, ota_diag.other_image_valid ? "startfähiges Image" : "kein gültiges Image",
+                 ota_diag.other_state, ota_diag.other_build_date);
+        body += line;
+    }
+    body += "\n";
+
+    snprintf(line, sizeof(line),
+             "Bildschirm: Helligkeit %u%%, %s, Drehung %u°, Timeout %us, Dark Mode %s\n", cfg.brightness_pct,
+             state::State().IsBacklightDimmed() ? "abgedunkelt" : "an", cfg.rotation, cfg.screen_timeout_s,
+             cfg.dark_mode ? "an" : "aus");
+    body += line;
+    snprintf(line, sizeof(line), "Touch: kalibriert %s, scale=%.4f,%.4f offset=%.4f,%.4f\n",
+             cfg.touch_calibrated ? "ja" : "nein", cfg.touch_scale_x, cfg.touch_scale_y, cfg.touch_offset_x,
+             cfg.touch_offset_y);
+    body += line;
+    snprintf(line, sizeof(line),
+             "GT911: lesbar %s, Adresse 0x%02X, Produkt %s, Firmware 0x%04x, Hersteller 0x%02x, Konfiguration "
+             "0x%02x\n",
+             gt911.read_ok ? "ja" : "nein", gt911.i2c_address, gt911.product_id, gt911.firmware_id, gt911.vendor_id,
+             gt911.config_version);
+    body += line;
+    snprintf(line, sizeof(line), "  eingestellte Auflösung %ux%u\n", gt911.reported_resolution_x,
+             gt911.reported_resolution_y);
+    body += line;
+    snprintf(line, sizeof(line), "  Output-Max %ux%u, Touch-Level %u, Screen-Leave-Level %u\n", gt911.x_output_max,
+             gt911.y_output_max, gt911.touch_level, gt911.screen_leave_level);
+    body += line;
+    body += "\n";
+
+    snprintf(line, sizeof(line), "Einstellungen: Broker %s, Port %u, Ladepunkte %u, Auto-Update %s\n",
+             cfg.mqtt_host[0] != '\0' ? "gesetzt" : "nicht gesetzt", cfg.mqtt_port, cfg.chargepoint_count,
+             cfg.ota_auto_check ? "an" : "aus");
+    body += line;
+    body += "\n";
+
+    snprintf(line, sizeof(line), "openWB: MQTT %s\n", state::State().IsMqttConnected() ? "verbunden" : "getrennt");
+    body += line;
+    openwb::GlobalStatus global = state::State().GetGlobalStatus();
+    if (global.valid) {
+        snprintf(line, sizeof(line), "  PV %.0f W, Netz %.0f W, Batterie %.0f W (%.0f%%), Hausverbrauch %.0f W\n",
+                 global.pv_power_w, global.grid_power_w, global.battery_power_w, global.battery_soc_percent,
+                 global.home_consumption_w);
+        body += line;
+    }
+    for (uint8_t i = 0; i < cfg.chargepoint_count; ++i) {
+        openwb::ChargepointStatus cp = state::State().GetChargepointStatus(i);
+        if (!cp.valid) continue;
+        snprintf(line, sizeof(line),
+                 "  Ladepunkt %u: angesteckt %s, lädt %s, %.0f W, Modus %s, Fahrzeug \"%s\" (%.0f%%)\n", cp.id,
+                 cp.plugged ? "ja" : "nein", cp.charging ? "ja" : "nein", cp.power_w, cp.chargemode,
+                 cp.connected_vehicle_name, cp.soc_percent);
+        body += line;
+    }
+    body += "\n----\n";
+
+    char log_buf[4096];
+    util::ReadDebugLog(log_buf, sizeof(log_buf));
+    body += log_buf;
+
+    AsyncWebServerResponse* response = request->beginResponse(200, "text/plain", body);
     response->addHeader("Content-Disposition", "attachment; filename=\"openwb-display-debug-log.txt\"");
     request->send(response);
 }

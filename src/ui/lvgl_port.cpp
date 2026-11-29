@@ -125,6 +125,7 @@ void ApplyScreenTimeout(bool* dimmed, bool in_sleep_window) {
     if (should_be_dimmed != *dimmed) {
         *dimmed = should_be_dimmed;
         board::SetBacklight(should_be_dimmed ? 0 : cfg.brightness_pct);
+        state::State().SetBacklightDimmed(should_be_dimmed);
     }
 }
 

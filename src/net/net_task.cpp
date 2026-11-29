@@ -75,6 +75,11 @@ void NetTask(void* /*param*/) {
     state::State().SetIpAddress(WiFi.localIP().toString().c_str());
     state::State().SetNetworkReady(true); // tells the UI task to leave the boot screen
 
+    // Registered only after Provision() returns — the portal's own AP-mode churn during
+    // first-boot setup isn't a real "WiFi dropped" event and would otherwise inflate this.
+    WiFi.onEvent([](WiFiEvent_t) { state::State().IncrementWifiDisconnectCount(); },
+                 ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+
     time_sync::Init();
     web::InitServer();
     openwb::mqtt::Init();

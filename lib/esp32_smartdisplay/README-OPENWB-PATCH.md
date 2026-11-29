@@ -21,3 +21,9 @@ Patches:
    not an IDF-compat fix, this is what actually fixed OTA-write-time display flicker.
 
 Re-check against upstream before ever re-pinning to a registry release.
+
+(Two attempts at disabling `gt911_read_info()`'s resolution-mismatch correction — first by
+reading X_Output_Max/Y_Output_Max instead, then by just never enabling it — were tried and
+reverted on 2026-11-29: both left touch completely unresponsive on real hardware. The
+resolution-mismatch theory itself may still be wrong, or something else about this driver's
+init sequence depends on that correction being enabled; unresolved.)
