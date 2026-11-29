@@ -32,9 +32,15 @@ struct Gt911AutoScale {
 // Returns {1.0, 1.0} (identity) if no correction is needed or possible.
 Gt911AutoScale DetectGt911AutoScale();
 
-// Applies cfg's saved manual calibration if it has one (touch_calibrated), or otherwise
-// falls back to DetectGt911AutoScale() above. The one place this branch is decided —
-// called both at boot (lvgl_port.cpp's Init()) and whenever the calibration wizard exits
+// Applies cfg's saved manual calibration if it has one (touch_calibrated) AND it was
+// fitted against the same coordinate space this unit is currently in
+// (touch_calibrated_rescale_disabled == WasGt911RescaleDisabled()) — a fit whose space
+// has since changed (e.g. a firmware update that newly disabled a rescale which was
+// active when the fit was saved) is distrusted the same as "never calibrated" rather
+// than applied stale; one whose space hasn't changed stays trusted, including on every
+// later boot after it was saved, not just the one it was saved on. Otherwise falls back
+// to DetectGt911AutoScale() above. The one place this branch is decided — called
+// both at boot (lvgl_port.cpp's Init()) and whenever the calibration wizard exits
 // without having just saved a new result (screen_touch_calibration.cpp's
 // ReturnToStatus()), so an aborted/timed-out wizard run restores whichever of the two
 // was actually active before it started, instead of unconditionally re-applying

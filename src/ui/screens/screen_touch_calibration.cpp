@@ -86,6 +86,10 @@ void FinishWithRawPointB(int32_t raw_bx, int32_t raw_by) {
             c.touch_scale_y = scale_y;
             c.touch_offset_y = offset_y;
             c.touch_calibrated = true;
+            // Records which coordinate space this fit was just measured against — see
+            // ApplyCalibrationOrAutoScale()'s comment for why a later boot needs this to
+            // tell a still-valid fit apart from one made stale by a subsequent change.
+            c.touch_calibrated_rescale_disabled = board::WasGt911RescaleDisabled();
         });
     }
 

@@ -33,21 +33,27 @@ Gt911Diag ReadGt911Diag() {
     esp_err_t cfg_err = esp_lcd_panel_io_rx_param(io, 0x8047, cfg_block, sizeof(cfg_block));
 
     esp_lcd_panel_io_del(io);
-    if (id_err != ESP_OK || cfg_err != ESP_OK) return result;
 
-    memcpy(result.product_id, id_block, 4);
-    result.product_id[4] = '\0';
-    result.firmware_id = ReadU16Le(&id_block[4]);
-    result.reported_resolution_x = ReadU16Le(&id_block[6]);
-    result.reported_resolution_y = ReadU16Le(&id_block[8]);
-    result.vendor_id = id_block[10];
+    if (id_err == ESP_OK) {
+        memcpy(result.product_id, id_block, 4);
+        result.product_id[4] = '\0';
+        result.firmware_id = ReadU16Le(&id_block[4]);
+        result.reported_resolution_x = ReadU16Le(&id_block[6]);
+        result.reported_resolution_y = ReadU16Le(&id_block[8]);
+        result.vendor_id = id_block[10];
+        result.resolution_read_ok = true;
+    }
 
-    result.config_version = cfg_block[0];
-    result.x_output_max = ReadU16Le(&cfg_block[1]);
-    result.y_output_max = ReadU16Le(&cfg_block[3]);
-    result.touch_level = cfg_block[0x8053 - 0x8047];
-    result.screen_leave_level = cfg_block[0x8054 - 0x8047];
-    result.read_ok = true;
+    if (cfg_err == ESP_OK) {
+        result.config_version = cfg_block[0];
+        result.x_output_max = ReadU16Le(&cfg_block[1]);
+        result.y_output_max = ReadU16Le(&cfg_block[3]);
+        result.touch_level = cfg_block[0x8053 - 0x8047];
+        result.screen_leave_level = cfg_block[0x8054 - 0x8047];
+        result.config_read_ok = true;
+    }
+
+    result.read_ok = id_err == ESP_OK && cfg_err == ESP_OK;
     return result;
 }
 

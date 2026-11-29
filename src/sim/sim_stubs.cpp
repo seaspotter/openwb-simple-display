@@ -26,6 +26,7 @@ void BeginTouchCalibration() {}
 void EndTouchCalibration() {}
 bool PollRawTouchPress(int32_t* /*out_x*/, int32_t* /*out_y*/) { return false; }
 void ApplyCalibrationOrAutoScale(const config::AppConfig& /*cfg*/) {}
+bool WasGt911RescaleDisabled() { return false; }
 
 } // namespace board
 

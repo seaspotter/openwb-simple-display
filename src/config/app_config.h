@@ -12,7 +12,7 @@ namespace config {
 // Load() reads the overlapping byte prefix regardless, so a field add/remove still
 // requires fields to only ever be appended at the end of this struct, never reordered
 // or resized, or older devices' saved bytes would land in the wrong field on upgrade.
-inline constexpr uint8_t kCurrentSchemaVersion = 9; // v9: touch_calibrated reset on upgrade (GT911 rescale fix)
+inline constexpr uint8_t kCurrentSchemaVersion = 8; // v8: added touch_calibrated
 
 enum class DarkModeSchedule : uint8_t {
     kManual = 0,       // "Darstellung" dropdown is the only thing that sets dark_mode
@@ -101,6 +101,16 @@ struct AppConfig {
     // this, board::DetectGt911AutoScale's fallback (lvgl_port.cpp's Init()) would
     // silently override that legitimate, deliberate identity calibration.
     bool touch_calibrated = false;
+    // board::WasGt911RescaleDisabled()'s value at the moment this calibration was saved
+    // — the coordinate space touch_scale_*/touch_offset_* were fitted against. A fresh
+    // config (this field left at its default, false) means "unknown / predates this
+    // field", which ApplyCalibrationOrAutoScale() treats the same as "fitted against
+    // the rescaled space" (the regime every unit, buggy or not, was actually in before
+    // this field started being recorded) — see that function's own comment for why
+    // comparing this against the CURRENT WasGt911RescaleDisabled() value, rather than
+    // just checking the current value in isolation, is what actually tells a stale fit
+    // apart from a still-valid one.
+    bool touch_calibrated_rescale_disabled = false;
 };
 
 } // namespace config

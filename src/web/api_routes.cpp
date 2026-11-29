@@ -14,6 +14,7 @@
 #include "app_config_build.h"
 #include "board/display_driver.h"
 #include "board/gt911_diag.h"
+#include "board/touch_driver.h"
 #include "config/config_store.h"
 #include "net/broker_discovery.h"
 #include "net/wifi_manager.h"
@@ -461,6 +462,13 @@ void HandleGetDebug(AsyncWebServerRequest* request) {
 
     board::Gt911Diag gt911 = board::ReadGt911Diag();
     doc["gt911_read_ok"] = gt911.read_ok;
+    doc["gt911_resolution_read_ok"] = gt911.resolution_read_ok;
+    doc["gt911_config_read_ok"] = gt911.config_read_ok;
+    // The actual, live decision touch_driver.cpp made at boot (see
+    // WasGt911RescaleDisabled()'s comment) — not re-derived from the diag fields above,
+    // which are a fresh read right now and could differ from what boot-time saw on a
+    // flaky I2C bus; this is what's actually in effect.
+    doc["gt911_rescale_disabled"] = board::WasGt911RescaleDisabled();
     doc["gt911_product_id"] = gt911.product_id;
     doc["gt911_firmware_id"] = gt911.firmware_id;
     doc["gt911_vendor_id"] = gt911.vendor_id;
@@ -579,6 +587,10 @@ void HandleGetDebugLog(AsyncWebServerRequest* request) {
     body += line;
     snprintf(line, sizeof(line), "  Output-Max %ux%u, Touch-Level %u, Screen-Leave-Level %u\n", gt911.x_output_max,
              gt911.y_output_max, gt911.touch_level, gt911.screen_leave_level);
+    body += line;
+    snprintf(line, sizeof(line), "  Auflösung lesbar %s, Konfiguration lesbar %s, Rescale deaktiviert %s\n",
+             gt911.resolution_read_ok ? "ja" : "nein", gt911.config_read_ok ? "ja" : "nein",
+             board::WasGt911RescaleDisabled() ? "ja" : "nein");
     body += line;
     body += "\n";
 
