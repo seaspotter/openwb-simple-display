@@ -115,8 +115,8 @@ bool IsWithinSleepSchedule(const config::AppConfig& cfg) {
 // kScheduleCheckIntervalMs (30s) cadence already used for the dark-mode schedule instead
 // of doing a clock read+localtime_r 5x/second for no benefit.
 // Reads/writes AppState's dimmed flag directly rather than a function-local one: a direct
-// brightness change from the on-device settings screen or the web UI also needs to flip
-// this (see those call sites' own comments), and a second, task-local copy of the same
+// brightness change from the web UI also needs to flip this (see that call site's own
+// comment), and a second, task-local copy of the same
 // flag could only ever learn about that through this function's own edge-triggered check
 // below — which never fires for a change made outside of it. One flag, one source of
 // truth, read fresh every call instead of carried across calls by the caller.
