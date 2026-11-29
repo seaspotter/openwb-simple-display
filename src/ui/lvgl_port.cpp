@@ -184,6 +184,9 @@ void LvglTask(void* /*param*/) {
         lv_tick_inc(now - last_tick);
         last_tick = now;
         lv_timer_handler();
+        // See AppState::NoteUiHeartbeat's comment — lets the net task confirm this task
+        // is actually alive before cancelling the bootloader's pending rollback.
+        state::State().NoteUiHeartbeat(now);
 
         if (now - last_timeout_check >= kTimeoutCheckIntervalMs) {
             last_timeout_check = now;

@@ -54,6 +54,19 @@ uint32_t AppState::LastTouchMillis() const {
     return copy;
 }
 
+void AppState::NoteUiHeartbeat(uint32_t now_ms) {
+    LOCK(&lock_);
+    last_ui_heartbeat_ms_ = now_ms;
+    UNLOCK(&lock_);
+}
+
+uint32_t AppState::LastUiHeartbeatMillis() const {
+    LOCK(&lock_);
+    uint32_t copy = last_ui_heartbeat_ms_;
+    UNLOCK(&lock_);
+    return copy;
+}
+
 void AppState::SetMqttConnected(bool connected) {
     LOCK(&lock_);
     mqtt_connected_ = connected;

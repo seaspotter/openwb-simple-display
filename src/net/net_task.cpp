@@ -23,6 +23,23 @@ TaskHandle_t g_task_handle = nullptr;
 // both cores, not just this one) well after the user's finger has left the slider.
 constexpr uint32_t kBrightnessSaveDebounceMs = 1500;
 
+// How long a newly-installed image runs before MarkAppValidAfterSuccessfulBoot() is
+// even considered, beyond just MQTT connecting — MQTT alone connects within ~2 seconds
+// of boot, which is nowhere near long enough to catch a crash that takes longer than
+// that to manifest (confirmed: a real backlight-PWM regression watchdog-reset this
+// project's own hardware anywhere from ~2 to ~22+ seconds into boot, well after MQTT
+// had already connected and this code had already cancelled the rollback). Holding off
+// this long gives the ESP-IDF bootloader's own pending-verify-image protection — which
+// automatically reverts to the previous slot if the chip resets again before this is
+// ever called — a real window to catch a crash-looping update, instead of this code
+// disarming that protection within the first couple of seconds regardless.
+constexpr uint32_t kMinUptimeBeforeMarkValidMs = 60000;
+// How recently LvglTask must have ticked for the UI task to count as "alive" — catches a
+// hung (not crashed) UI task, which a watchdog reset and MQTT connecting both say
+// nothing about. Several multiples of its own 5ms tick interval, not razor-thin, since
+// this is sampled on net_task's own loop cadence, not synchronized with the UI task's.
+constexpr uint32_t kUiHeartbeatFreshnessMs = 2000;
+
 // MQTT writes are fire-and-forget; the only failure detectable here is no broker connection.
 state::CommandResult ExecuteCommand(const CommandRequest& req) {
     state::CommandResult result;
@@ -96,8 +113,15 @@ void NetTask(void* /*param*/) {
         // The UI task can't call openwb::mqtt::IsConnected() directly (ESP-only).
         state::State().SetMqttConnected(openwb::mqtt::IsConnected());
 
-        // Confirms the boot is healthy, cancelling the bootloader's pending rollback.
-        if (!app_marked_valid && openwb::mqtt::IsConnected()) {
+        // Confirms the boot is healthy, cancelling the bootloader's pending rollback —
+        // gated on more than just "MQTT connected" (see kMinUptimeBeforeMarkValidMs and
+        // kUiHeartbeatFreshnessMs's own comments for why either alone, or both together
+        // right after boot, isn't enough): a minimum uptime, so a crash that takes
+        // longer than MQTT's ~2-second connect time still gets a real chance to fail
+        // before this runs, and a fresh UI-task heartbeat, so a hung (not necessarily
+        // crashed) renderer doesn't get silently counted as a healthy boot either.
+        if (!app_marked_valid && openwb::mqtt::IsConnected() && now >= kMinUptimeBeforeMarkValidMs &&
+            now - state::State().LastUiHeartbeatMillis() < kUiHeartbeatFreshnessMs) {
             ota::MarkAppValidAfterSuccessfulBoot();
             app_marked_valid = true;
         }
