@@ -40,8 +40,11 @@ jobs:
       - name: Build firmware + filesystem image
         run: |
           pio run -t clean -e guition_4848s040c
-          pio run -e guition_4848s040c
           pio run -e guition_4848s040c -t buildfs
+          # Last, deliberately: a separate `pio run` invocation after this one was
+          # observed to leave bootloader.bin/partitions.bin missing from this build dir
+          # on CI (not reproduced locally) — nothing may run after this one.
+          pio run -e guition_4848s040c
 
       - name: Derive version from tag
         id: version
