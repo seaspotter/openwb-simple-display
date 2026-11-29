@@ -6,8 +6,6 @@
 #include "config/config_store.h"
 #include "ota/ota_manager.h"
 #include "state/app_state.h"
-#include "ui/pin_prompt.h"
-#include "ui/screens/screen_settings.h"
 #include "ui/theme/fonts/fonts.h"
 #include "ui/theme/theme_colors.h"
 #include "ui/widgets/layout_helpers.h"
@@ -71,9 +69,6 @@ void RefreshTick(lv_timer_t* timer) {
     Refresh(static_cast<StatusBarWidgets*>(lv_timer_get_user_data(timer)));
 }
 
-void OpenSettingsScreen(void* /*user_data*/) { screens::ShowSettingsScreen(); }
-void OnSettingsTapped(lv_event_t* /*e*/) { ui::RequirePin(OpenSettingsScreen); }
-
 // Without this, re-creating the status bar (e.g. on every automatic dark/light
 // transition) would leak one StatusBarWidgets block and leave its RefreshTick timer
 // running forever against an orphaned object.
@@ -126,18 +121,6 @@ lv_obj_t* CreateStatusBar(lv_obj_t* parent) {
 
     bar_widgets->connection_icon = CreateIconLabel(icons_row, icon::Glyph::kWifi, colors.muted,
                                                     &font_icons_24);
-
-    lv_obj_t* settings_icon = CreateIconLabel(icons_row, icon::Glyph::kSettings, colors.muted,
-                                               &font_icons_24);
-    lv_obj_add_flag(settings_icon, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_pad_all(settings_icon, 2, LV_PART_MAIN);
-    // This sits right in the top-right corner of the screen — the single least accurate
-    // spot on a capacitive panel (weaker signal/edge effects near the sensing grid's
-    // border), and the one place in this UI a touch is most likely to land just outside
-    // a tight hit-box. See kIconClickAreaPad/kIconRowGap's comment for why these two are
-    // paired constants rather than independent numbers.
-    lv_obj_set_ext_click_area(settings_icon, kIconClickAreaPad);
-    lv_obj_add_event_cb(settings_icon, OnSettingsTapped, LV_EVENT_CLICKED, nullptr);
 
     Refresh(bar_widgets); // not just on the first timer tick, to avoid a stale placeholder
     bar_widgets->refresh_timer = lv_timer_create(RefreshTick, kRefreshIntervalMs, bar_widgets);

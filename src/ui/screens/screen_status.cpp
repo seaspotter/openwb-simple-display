@@ -6,6 +6,7 @@
 
 #include "config/config_store.h"
 #include "screen_chargepoint.h"
+#include "screen_touch_calibration.h"
 #include "state/app_state.h"
 #include "ui/theme/fonts/fonts.h"
 #include "ui/theme/theme_colors.h"
@@ -121,14 +122,62 @@ lv_obj_t* CreateLegendRow(lv_obj_t* parent) {
     return legend;
 }
 
-void OpenWifiResetPrompt(void* /*user_data*/) { ui::ShowWifiResetPrompt(); }
-void OnLongPressWifiReset(lv_event_t* /*e*/) { ui::RequirePin(OpenWifiResetPrompt); }
+void OnActionsMenuCalibrate(lv_event_t* e) {
+    lv_msgbox_close(static_cast<lv_obj_t*>(lv_event_get_user_data(e)));
+    ShowTouchCalibrationScreen();
+}
+
+void OnActionsMenuResetWifi(lv_event_t* e) {
+    lv_msgbox_close(static_cast<lv_obj_t*>(lv_event_get_user_data(e)));
+    ui::ShowWifiResetPrompt();
+}
+
+// Both actions offered here work with no network at all (calibration runs entirely
+// on-device; WiFi-reset obviously can't depend on the network it's meant to fix) — this
+// is the only on-device entry point for either since the Settings screen was removed, so
+// both need to stay reachable from it, not just WiFi-reset. The web UI's own calibration
+// trigger (POST /api/touch/calibrate/start) is a convenience for the common case
+// (network already up); this is the fallback for when it isn't.
+//
+// Full-width content-area buttons, not footer buttons: three footer buttons (two of
+// these labels are long) came out too cramped/small to tap reliably on real hardware —
+// a stacked list with a plain title-bar close button reuses the same large-target
+// pattern as the old Settings screen's own buttons instead.
+void OpenOnDeviceActionsMenu(void* /*user_data*/) {
+    lv_obj_t* mbox = lv_msgbox_create(nullptr);
+    lv_obj_set_width(mbox, lv_pct(85));
+    lv_obj_t* title = lv_msgbox_add_title(mbox, "Geräte-Aktionen");
+    theme::ApplyMsgboxFont(title);
+    lv_msgbox_add_close_button(mbox);
+
+    lv_obj_t* content = lv_msgbox_get_content(mbox);
+    lv_obj_set_flex_flow(content, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(content, 8, LV_PART_MAIN);
+
+    lv_obj_t* calibrate_btn = lv_button_create(content);
+    lv_obj_add_style(calibrate_btn, theme::FlatButtonStyle(), LV_PART_MAIN);
+    lv_obj_set_width(calibrate_btn, lv_pct(100));
+    lv_obj_t* calibrate_label = lv_label_create(calibrate_btn);
+    lv_label_set_text(calibrate_label, "Touch kalibrieren");
+    theme::ApplyMsgboxFont(calibrate_label);
+    lv_obj_add_event_cb(calibrate_btn, OnActionsMenuCalibrate, LV_EVENT_CLICKED, mbox);
+
+    lv_obj_t* reset_wifi_btn = lv_button_create(content);
+    lv_obj_add_style(reset_wifi_btn, theme::FlatButtonStyle(), LV_PART_MAIN);
+    lv_obj_set_width(reset_wifi_btn, lv_pct(100));
+    lv_obj_t* reset_wifi_label = lv_label_create(reset_wifi_btn);
+    lv_label_set_text(reset_wifi_label, "WLAN zurücksetzen");
+    theme::ApplyMsgboxFont(reset_wifi_label);
+    lv_obj_add_event_cb(reset_wifi_btn, OnActionsMenuResetWifi, LV_EVENT_CLICKED, mbox);
+}
+
+void OnLongPressDeviceActions(lv_event_t* /*e*/) { ui::RequirePin(OpenOnDeviceActionsMenu); }
 
 // Only fires on the panel's own empty area, not its clickable children (mode switch,
 // lock, stepper) — LVGL dispatches to the most specific clickable object under a touch.
-void AttachWifiResetLongPress(lv_obj_t* obj) {
+void AttachDeviceActionsLongPress(lv_obj_t* obj) {
     lv_obj_add_flag(obj, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(obj, OnLongPressWifiReset, LV_EVENT_LONG_PRESSED, nullptr);
+    lv_obj_add_event_cb(obj, OnLongPressDeviceActions, LV_EVENT_LONG_PRESSED, nullptr);
 }
 
 lv_obj_t* CreateGlobalPanel(lv_obj_t* parent) {
@@ -161,7 +210,7 @@ lv_obj_t* CreateGlobalPanel(lv_obj_t* parent) {
 
     g_demand_bar = widgets::CreateFlowBar(panel, placeholder_colors, kDemandSlots);
 
-    AttachWifiResetLongPress(panel);
+    AttachDeviceActionsLongPress(panel);
 
     return panel;
 }
@@ -334,7 +383,7 @@ void ShowStatusScreen(uint8_t chargepoint_count) {
                                                 config::Store().Get().chargepoint_ids[0]);
         lv_obj_set_width(card, lv_pct(100));
         lv_obj_set_flex_grow(card, 1);
-        AttachWifiResetLongPress(card);
+        AttachDeviceActionsLongPress(card);
         g_chargepoint_cards.push_back(card);
     } else {
         lv_obj_set_flex_flow(screen, LV_FLEX_FLOW_COLUMN);
@@ -343,11 +392,19 @@ void ShowStatusScreen(uint8_t chargepoint_count) {
 
         widgets::CreateStatusBar(screen);
 
-        if (config::Store().Get().show_flow_chart) CreateGlobalPanel(screen);
+        lv_obj_t* global_panel =
+            config::Store().Get().show_flow_chart ? CreateGlobalPanel(screen) : nullptr;
 
         lv_obj_t* pager = widgets::CreateGesturePager(screen);
         lv_obj_set_width(pager, lv_pct(100));
         lv_obj_set_flex_grow(pager, 1);
+        // CreateGlobalPanel() already attaches this long-press to its own panel when it
+        // exists — only need it here for this layout's other background surface, the
+        // pager itself (same "own empty area" rule as a card/panel — see
+        // AttachDeviceActionsLongPress's comment), for the case that panel is missing
+        // (show_flow_chart off): without this, a multi-chargepoint device with the flow
+        // panel disabled would have no on-device long-press surface at all.
+        if (global_panel == nullptr) AttachDeviceActionsLongPress(pager);
 
         const config::AppConfig& cfg = config::Store().Get();
         for (uint8_t i = 0; i < chargepoint_count && i < config::AppConfig::kMaxChargepoints; ++i) {
@@ -371,6 +428,8 @@ void ShowStatusScreen(uint8_t chargepoint_count) {
 lv_obj_t* DebugGetFirstChargepointCard() {
     return g_chargepoint_cards.empty() ? nullptr : g_chargepoint_cards[0];
 }
+
+void DebugOpenActionsMenu() { OpenOnDeviceActionsMenu(nullptr); }
 
 void StopRefreshTimer() {
     if (g_refresh_timer == nullptr) return;

@@ -1,16 +1,18 @@
 // On-device 2-point touch calibration wizard — corrects a linear per-axis offset/scale
 // between the touch controller's raw coordinates and the panel's actual pixels (typically
 // a small mechanical misalignment between the digitizer glass and the LCD underneath it).
-// Triggered from the web UI (POST /api/touch/calibrate/start) or the on-device Settings
-// screen; see board/touch_driver.h for how the result is applied.
+// Triggered from the web UI (POST /api/touch/calibrate/start) — see board/touch_driver.h
+// for how the result is applied.
 #pragma once
 
 namespace screens {
 
 // Returns false (and does nothing) if the wizard is already up or an OTA install owns
-// the screen instead — callers that otherwise delete their own screen unconditionally
-// after calling this (screen_settings.cpp's calibrate button, specifically) must check
-// this first, or they'd free their screen even when nothing replaced it.
+// the screen instead. lvgl_port.cpp's caller ignores this (nothing else replaces the
+// status screen on its own schedule mid-request, see IsTouchCalibrationActive() below),
+// but a future caller that deletes its own screen unconditionally right after calling
+// this would need to check it first, or it'd free its screen even when nothing replaced
+// it.
 bool ShowTouchCalibrationScreen();
 
 // True from the moment ShowTouchCalibrationScreen() is called until it returns to the

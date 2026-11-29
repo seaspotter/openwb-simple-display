@@ -12,7 +12,6 @@
 #include "ui/screens/screen_boot.h"
 #include "ui/screens/screen_chargepoint.h"
 #include "ui/screens/screen_provisioning.h"
-#include "ui/screens/screen_settings.h"
 #include "ui/screens/screen_setup_needed.h"
 #include "ui/screens/screen_status.h"
 #include "ui/screens/screen_touch_calibration.h"
@@ -138,10 +137,9 @@ int main() {
     Settle();
     WriteBmp((out_dir + "/04_status_multi_light.bmp").c_str());
 
-    screens::ShowSettingsScreen();
-    Settle();
-    WriteBmp((out_dir + "/05_settings_light.bmp").c_str());
-
+    // Triggered the same way the web UI does it in production (lvgl_port.cpp's
+    // TakeTouchCalibrationRequest() poll) — on top of the already-active status screen
+    // above, not a settings screen (removed; the wizard no longer needs one to launch).
     screens::ShowTouchCalibrationScreen();
     Settle();
     WriteBmp((out_dir + "/05b_touch_calibration_light.bmp").c_str());
@@ -159,6 +157,11 @@ int main() {
     WriteBmp((out_dir + "/06_wifi_reset_prompt_light.bmp").c_str());
     // A msgbox created with a null parent attaches to LVGL's top layer, which survives
     // lv_screen_load() — without this it'd still show up in every screenshot below.
+    lv_obj_clean(lv_layer_top());
+
+    screens::DebugOpenActionsMenu();
+    Settle();
+    WriteBmp((out_dir + "/06b_actions_menu_light.bmp").c_str());
     lv_obj_clean(lv_layer_top());
 
     // Keep dark_mode in sync with the theme — some widgets read it directly.

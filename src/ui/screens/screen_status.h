@@ -22,4 +22,9 @@ void StopRefreshTimer();
 // chargepoint card on the currently-shown status screen, or nullptr if none exists yet.
 lv_obj_t* DebugGetFirstChargepointCard();
 
+// Screenshot/documentation tool only — opens the same on-device actions menu a
+// long-press on the status bar's background panel does, without needing to simulate the
+// gesture itself.
+void DebugOpenActionsMenu();
+
 } // namespace screens
