@@ -36,6 +36,17 @@ public:
     void NoteTouch(uint32_t now_ms);
     uint32_t LastTouchMillis() const;
 
+    // Written by the UI task (lvgl_port.cpp's LvglTask) once per render tick — read by
+    // the net task to confirm the UI task is actually alive and ticking before cancelling
+    // the bootloader's pending rollback (see ota_manager.cpp's MarkAppValidAfterSuccessfulBoot
+    // and net_task.cpp's own comment on why MQTT connecting alone was never enough: a
+    // display that's rendered fine the whole time, but whose backlight hardware simply
+    // never turns on, is not something this (or any other software-only) heartbeat can
+    // catch — that failure mode needs its own, separate class of fix. What this DOES catch
+    // is a genuinely hung or crashed UI task, which MQTT connecting says nothing about.
+    void NoteUiHeartbeat(uint32_t now_ms);
+    uint32_t LastUiHeartbeatMillis() const;
+
     // Gates automatic OTA installs.
     bool AnyChargepointCharging() const;
 
@@ -109,6 +120,7 @@ private:
     openwb::ChargepointStatus chargepoints_[kMaxChargepoints]{};
     openwb::GlobalStatus global_{};
     uint32_t last_touch_ms_ = 0;
+    uint32_t last_ui_heartbeat_ms_ = 0;
     bool mqtt_connected_ = false;
     uint32_t wifi_disconnect_count_ = 0;
     bool backlight_dimmed_ = false;
