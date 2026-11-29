@@ -346,6 +346,39 @@ void HandleTouchCalibrateStart(AsyncWebServerRequest* request) {
     request->send(200, "application/json", "{\"success\":true}");
 }
 
+// Support-only: see AppConfig::backlight_pwm_hz's comment and README.md's
+// troubleshooting section. Not surfaced in the normal settings UI — a unit whose
+// backlight driver can't handle the compiled-in default needs this to try others
+// without a firmware reflash, which is the whole point of it existing.
+bool HandleBacklightFreq(AsyncWebServerRequest* request, JsonVariant& json) {
+    if (!CheckAuth(request)) return false;
+    JsonObject body = json.as<JsonObject>();
+    uint32_t hz = body["hz"] | 0;
+    // LEDC's own achievable range for any 8-bit-resolution channel on this chip — wider
+    // requests are rejected outright rather than silently clamped, so a typo doesn't
+    // quietly apply some other frequency than the one actually asked for.
+    if (hz < 100 || hz > 40000) {
+        request->send(400, "application/json", "{\"success\":false,\"message\":\"hz must be 100-40000\"}");
+        return false;
+    }
+    uint32_t actual = board::SetBacklightFrequency(hz);
+    if (actual == 0) {
+        request->send(400, "application/json",
+                       "{\"success\":false,\"message\":\"hardware rejected this frequency\"}");
+        return false;
+    }
+    bool save = body["save"] | false;
+    if (save) {
+        config::Store().Update([actual](config::AppConfig& c) { c.backlight_pwm_hz = actual; });
+    }
+    JsonDocument doc;
+    doc["success"] = true;
+    doc["applied_hz"] = actual;
+    doc["saved"] = save;
+    SendJson(request, doc);
+    return true;
+}
+
 void HandleResetSettings(AsyncWebServerRequest* request) {
     if (!CheckAuth(request)) return;
     config::Store().ResetSettingsPreservingConnection();
@@ -443,6 +476,9 @@ void HandleGetDebug(AsyncWebServerRequest* request) {
     doc["rotation"] = cfg.rotation;
     doc["brightness_pct"] = cfg.brightness_pct;
     doc["backlight_dimmed"] = state::State().IsBacklightDimmed();
+    // 0 means no override saved (using the compiled-in default) — see
+    // AppConfig::backlight_pwm_hz's comment.
+    doc["backlight_pwm_hz_override"] = cfg.backlight_pwm_hz;
     doc["screen_timeout_s"] = cfg.screen_timeout_s;
     doc["dark_mode"] = cfg.dark_mode;
     doc["dark_mode_schedule"] = cfg.dark_mode_schedule;
@@ -567,10 +603,16 @@ void HandleGetDebugLog(AsyncWebServerRequest* request) {
     }
     body += "\n";
 
+    char pwm_override[16];
+    if (cfg.backlight_pwm_hz != 0) {
+        snprintf(pwm_override, sizeof(pwm_override), "%u Hz", cfg.backlight_pwm_hz);
+    } else {
+        strlcpy(pwm_override, "keiner", sizeof(pwm_override));
+    }
     snprintf(line, sizeof(line),
-             "Bildschirm: Helligkeit %u%%, %s, Drehung %u°, Timeout %us, Dark Mode %s\n", cfg.brightness_pct,
-             state::State().IsBacklightDimmed() ? "abgedunkelt" : "an", cfg.rotation, cfg.screen_timeout_s,
-             cfg.dark_mode ? "an" : "aus");
+             "Bildschirm: Helligkeit %u%%, %s, Drehung %u°, Timeout %us, Dark Mode %s, PWM-Takt-Override %s\n",
+             cfg.brightness_pct, state::State().IsBacklightDimmed() ? "abgedunkelt" : "an", cfg.rotation,
+             cfg.screen_timeout_s, cfg.dark_mode ? "an" : "aus", pwm_override);
     body += line;
     snprintf(line, sizeof(line), "Touch: kalibriert %s, scale=%.4f,%.4f offset=%.4f,%.4f\n",
              cfg.touch_calibrated ? "ja" : "nein", cfg.touch_scale_x, cfg.touch_scale_y, cfg.touch_offset_x,
@@ -742,6 +784,11 @@ void RegisterApiRoutes(AsyncWebServer& server) {
             if (HandleSetWebUiPin(request, json)) request->send(200, "application/json", "{\"success\":true}");
         });
     server.addHandler(pin_post_handler);
+
+    auto* backlight_freq_handler = new AsyncCallbackJsonWebHandler(
+        "/api/debug/backlight-freq",
+        [](AsyncWebServerRequest* request, JsonVariant json) { HandleBacklightFreq(request, json); });
+    server.addHandler(backlight_freq_handler);
 }
 
 } // namespace web

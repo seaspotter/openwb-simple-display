@@ -241,6 +241,10 @@ void Init() {
     // auto-detected fallback can't know about. See gt911_auto_scale.h for the full story.
     board::ApplyCalibrationOrAutoScale(cfg);
     board::SetBacklight(cfg.brightness_pct);
+    // 0 (the default) means "use the compiled-in PWM_FREQ_BCKL" — InitDisplay() above
+    // already applied that at boot, so there's nothing to redo here. Only a saved
+    // support override (see AppConfig::backlight_pwm_hz's comment) needs applying.
+    if (cfg.backlight_pwm_hz != 0) board::SetBacklightFrequency(cfg.backlight_pwm_hz);
     state::State().NoteTouch(millis());
 
     theme::ApplyQuartzTheme(display, cfg.dark_mode);

@@ -113,6 +113,31 @@ tools/        Font-/Icon-Asset-Erzeugung, Release-Paketierung
 docs/         GitHub-Pages-Seite: Startseite, Anleitung, Web-Installer, Release-Manifeste
 ```
 
+## Fehlerbehebung
+
+**Hintergrundbeleuchtung bleibt nach einem Update dunkel oder schwarz:** Die
+PWM-Taktfrequenz der Hintergrundbeleuchtung (`PWM_FREQ_BCKL`,
+`lib/esp32_smartdisplay/include/esp32_smartdisplay.h`) ist fest im Programm
+einkompiliert, aber nicht jede Einheit verträgt denselben Wert gleich gut — die
+Treiberschaltung mancher Geräte wird bei höheren Frequenzen zunehmend dunkler statt
+abrupt auszufallen. Zum Ausprobieren, ohne das Gerät neu flashen zu müssen, gibt es
+einen nicht in der normalen Weboberfläche angezeigten Endpunkt (gesperrt durch die
+Web-UI-PIN, falls eine gesetzt ist):
+
+```sh
+# Testet 5000 Hz live, nur bis zum nächsten Neustart:
+curl -X POST http://<gerät>/api/debug/backlight-freq \
+  -H "Content-Type: application/json" -d '{"hz": 5000}'
+
+# Speichert den Wert dauerhaft (wird bei jedem Start erneut angewendet):
+curl -X POST http://<gerät>/api/debug/backlight-freq \
+  -H "Content-Type: application/json" -d '{"hz": 5000, "save": true}'
+```
+
+Gültiger Bereich: 100–40000 Hz. Der aktuell gespeicherte Wert (0 = kein Override, es
+gilt der einkompilierte Standard) steht im Diagnose-Log unter „PWM-Takt-Override" bzw.
+im JSON unter `backlight_pwm_hz_override`.
+
 ## Unterstützung
 
 Macht dir dieses Projekt die Arbeit leichter? Über einen Kaffee freue ich mich:

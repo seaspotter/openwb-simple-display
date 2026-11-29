@@ -13,4 +13,12 @@ lv_display_t* InitDisplay();
 // Backlight brightness, 0-100. Safe to call at any time after InitDisplay().
 void SetBacklight(uint8_t percent);
 
+// Changes the backlight PWM's switching frequency live, without a reboot — support-only,
+// see AppConfig::backlight_pwm_hz's comment for why this exists and README.md's
+// troubleshooting section for how it's reached. Returns the frequency actually applied
+// (may differ slightly from the request — LEDC's timer divider isn't continuous), or 0
+// if hz couldn't be configured at all (e.g. it and the current bit depth together don't
+// fit any valid divider). Safe to call at any time after InitDisplay().
+uint32_t SetBacklightFrequency(uint32_t hz);
+
 } // namespace board
