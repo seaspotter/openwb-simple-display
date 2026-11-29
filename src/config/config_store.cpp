@@ -136,7 +136,7 @@ AppConfig ConfigStore::Get() {
     return copy;
 }
 
-void ConfigStore::Save(const AppConfig& new_config) {
+bool ConfigStore::Save(const AppConfig& new_config) {
     AppConfig to_store = new_config;
     to_store.schema_version = kCurrentSchemaVersion;
 
@@ -148,6 +148,7 @@ void ConfigStore::Save(const AppConfig& new_config) {
     Lock();
     cached_ = to_store;
     loaded_ = true;
+    bool persisted = true;
 #ifndef UNIT_TEST
     Preferences prefs;
     if (prefs.begin(kNamespace, /*readOnly=*/false)) {
@@ -158,13 +159,16 @@ void ConfigStore::Save(const AppConfig& new_config) {
             // is logged (visible in the downloadable diagnose log) rather than silently
             // leaving the in-memory state out of sync with what Save() was just told.
             util::LogError(kTag, "NVS write wrote fewer bytes than expected, settings may not survive a reboot");
+            persisted = false;
         }
         prefs.end();
     } else {
         util::LogError(kTag, "failed to open NVS namespace for write");
+        persisted = false;
     }
 #endif
     Unlock();
+    return persisted;
 }
 
 void ConfigStore::ResetToDefaults() { Save(DefaultConfig()); }

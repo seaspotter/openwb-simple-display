@@ -132,11 +132,17 @@ curl -X POST http://<gerät>/api/debug/backlight-freq \
 # Speichert den Wert dauerhaft (wird bei jedem Start erneut angewendet):
 curl -X POST http://<gerät>/api/debug/backlight-freq \
   -H "Content-Type: application/json" -d '{"hz": 5000, "save": true}'
+
+# Setzt einen gespeicherten Override zurück auf den einkompilierten Standard:
+curl -X POST http://<gerät>/api/debug/backlight-freq \
+  -H "Content-Type: application/json" -d '{"hz": 0, "save": true}'
 ```
 
-Gültiger Bereich: 100–40000 Hz. Der aktuell gespeicherte Wert (0 = kein Override, es
-gilt der einkompilierte Standard) steht im Diagnose-Log unter „PWM-Takt-Override" bzw.
-im JSON unter `backlight_pwm_hz_override`.
+Gültiger Bereich: 100–40000 Hz, oder 0 zum Zurücksetzen auf den einkompilierten
+Standard. Der aktuell gespeicherte Wert (0 = kein Override) steht im Diagnose-Log unter
+„PWM-Takt-Override" bzw. im JSON unter `backlight_pwm_hz_override`. Die Antwort enthält
+`saved: true` nur, wenn der Wert tatsächlich ins NVS geschrieben wurde — bei einem
+Schreibfehler bleibt er nur bis zum nächsten Neustart aktiv.
 
 ## Unterstützung
 

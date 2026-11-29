@@ -244,7 +244,14 @@ void Init() {
     // 0 (the default) means "use the compiled-in PWM_FREQ_BCKL" — InitDisplay() above
     // already applied that at boot, so there's nothing to redo here. Only a saved
     // support override (see AppConfig::backlight_pwm_hz's comment) needs applying.
-    if (cfg.backlight_pwm_hz != 0) board::SetBacklightFrequency(cfg.backlight_pwm_hz);
+    if (cfg.backlight_pwm_hz != 0 && board::SetBacklightFrequency(cfg.backlight_pwm_hz) == 0) {
+        // The saved override was rejected outright (e.g. a corrupted NVS value, or a
+        // firmware change incompatible with it) — the backlight stays at whatever
+        // InitDisplay() already applied (the compiled-in default), so this isn't a
+        // functional failure, just a mismatch between what /api/debug reports as "the
+        // override in effect" and what's actually driving the backlight right now.
+        util::LogWarn(kTag, "saved backlight_pwm_hz override was rejected at boot, using compiled-in default");
+    }
     state::State().NoteTouch(millis());
 
     theme::ApplyQuartzTheme(display, cfg.dark_mode);

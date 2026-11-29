@@ -354,27 +354,54 @@ bool HandleBacklightFreq(AsyncWebServerRequest* request, JsonVariant& json) {
     if (!CheckAuth(request)) return false;
     JsonObject body = json.as<JsonObject>();
     uint32_t hz = body["hz"] | 0;
-    // LEDC's own achievable range for any 8-bit-resolution channel on this chip — wider
+    // hz: 0 means "clear a saved override and go back to the compiled-in default" — the
+    // only way to undo a save:true call, short of a reflash. Anything else goes through
+    // LEDC's own achievable range for any 8-bit-resolution channel on this chip; wider
     // requests are rejected outright rather than silently clamped, so a typo doesn't
     // quietly apply some other frequency than the one actually asked for.
-    if (hz < 100 || hz > 40000) {
-        request->send(400, "application/json", "{\"success\":false,\"message\":\"hz must be 100-40000\"}");
+    bool clearing = hz == 0;
+    if (!clearing && (hz < 100 || hz > 40000)) {
+        request->send(400, "application/json", "{\"success\":false,\"message\":\"hz must be 0 or 100-40000\"}");
         return false;
     }
-    uint32_t actual = board::SetBacklightFrequency(hz);
+    uint32_t requested_hz = clearing ? board::DefaultBacklightFrequencyHz() : hz;
+    bool save = body["save"] | false;
+
+    // Applying the hardware change and persisting it happen under the SAME
+    // config::Store() lock when both are requested — otherwise two overlapping
+    // save:true requests could apply their hardware changes in one order but persist
+    // their config writes in the other, leaving the live frequency and the one that'll
+    // reload at next boot disagreeing with each other.
+    uint32_t actual = 0;
+    bool persisted = false;
+    if (save) {
+        persisted = config::Store().Update([&actual, requested_hz, clearing](config::AppConfig& c) {
+            actual = board::SetBacklightFrequency(requested_hz);
+            // clearing stores 0 (not whatever DefaultBacklightFrequencyHz() happened to
+            // be right now) so a later firmware update that changes the compiled-in
+            // default still applies to this device — "clear" means "stop overriding",
+            // not "pin to today's default forever". A non-clearing save always stores
+            // the literal value actually applied, even on the rare chance it happens to
+            // match today's default, for the same reason in reverse: that was an
+            // explicit choice, not something to silently start tracking the default.
+            if (actual != 0) c.backlight_pwm_hz = clearing ? 0 : actual;
+        });
+    } else {
+        actual = board::SetBacklightFrequency(requested_hz);
+    }
     if (actual == 0) {
         request->send(400, "application/json",
                        "{\"success\":false,\"message\":\"hardware rejected this frequency\"}");
         return false;
     }
-    bool save = body["save"] | false;
-    if (save) {
-        config::Store().Update([actual](config::AppConfig& c) { c.backlight_pwm_hz = actual; });
-    }
+
     JsonDocument doc;
     doc["success"] = true;
     doc["applied_hz"] = actual;
-    doc["saved"] = save;
+    // Only true if the NVS write actually succeeded — Store().Update() reports this
+    // rather than assuming it, so a flash-write failure doesn't get reported as if the
+    // override will actually survive the next reboot.
+    doc["saved"] = save && persisted;
     SendJson(request, doc);
     return true;
 }

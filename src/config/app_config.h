@@ -12,7 +12,11 @@ namespace config {
 // Load() reads the overlapping byte prefix regardless, so a field add/remove still
 // requires fields to only ever be appended at the end of this struct, never reordered
 // or resized, or older devices' saved bytes would land in the wrong field on upgrade.
-inline constexpr uint8_t kCurrentSchemaVersion = 8; // v8: added touch_calibrated
+// v9: added touch_calibrated_rescale_disabled and backlight_pwm_hz — informational only
+// for both (their defaults are correct for every pre-v9 stored config already, so no
+// Migrate() logic is needed for either), kept purely so a future field addition can tell
+// whether a stored config predates these two from the version number alone.
+inline constexpr uint8_t kCurrentSchemaVersion = 9;
 
 enum class DarkModeSchedule : uint8_t {
     kManual = 0,       // "Darstellung" dropdown is the only thing that sets dark_mode

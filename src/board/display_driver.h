@@ -21,4 +21,9 @@ void SetBacklight(uint8_t percent);
 // fit any valid divider). Safe to call at any time after InitDisplay().
 uint32_t SetBacklightFrequency(uint32_t hz);
 
+// The compiled-in PWM_FREQ_BCKL — what InitDisplay() already applied at boot, and what
+// HandleBacklightFreq() (api_routes.cpp) reverts to when a request clears a saved
+// override (hz: 0) rather than setting a new one.
+uint32_t DefaultBacklightFrequencyHz();
+
 } // namespace board

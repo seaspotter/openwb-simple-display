@@ -21,6 +21,8 @@ uint32_t SetBacklightFrequency(uint32_t hz) {
     return hz;
 }
 
+uint32_t DefaultBacklightFrequencyHz() { return 2000; }
+
 // Real touch calibration has no equivalent input source on a host build (sim_interactive's
 // mouse-as-touch goes through LVGL's own SDL indev, not this project's GT911 wrapper), so
 // these are no-ops — screen_touch_calibration.cpp still renders its first step fine for

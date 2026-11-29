@@ -19,4 +19,6 @@ uint32_t SetBacklightFrequency(uint32_t hz) {
     return ledcChangeFrequency(DISPLAY_BCKL, hz, PWM_BITS_BCKL);
 }
 
+uint32_t DefaultBacklightFrequencyHz() { return PWM_FREQ_BCKL; }
+
 } // namespace board
