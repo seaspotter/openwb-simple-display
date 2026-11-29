@@ -21,6 +21,22 @@ jobs:
         with:
           submodules: true
 
+      - name: Derive version from tag
+        id: version
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Validate compiled FW_VERSION matches the release version
+        # Guards against a workflow_dispatch run from a branch, or a tag pushed without
+        # bumping FW_VERSION first — either would publish a manifest version that
+        # doesn't match what's actually compiled into the firmware, so devices would
+        # never be offered the update (or would be offered a mismatched one).
+        run: |
+          compiled=$(grep -oP '(?<=#define FW_VERSION ")[^"]+' include/app_config_build.h)
+          if [ "$compiled" != "${{ steps.version.outputs.version }}" ]; then
+            echo "::error::FW_VERSION in include/app_config_build.h ($compiled) does not match the release version derived from the ref (${{ steps.version.outputs.version }})"
+            exit 1
+          fi
+
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -52,10 +68,6 @@ jobs:
              /tmp/release_artifacts/
           pio run -e guition_4848s040c -t buildfs
           cp .pio/build/guition_4848s040c/littlefs.bin /tmp/release_artifacts/
-
-      - name: Derive version from tag
-        id: version
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
       - name: Write OTA signing key
         # Written to the runner's temp dir, destroyed with the VM at job end — never
