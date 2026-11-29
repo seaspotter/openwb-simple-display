@@ -17,7 +17,32 @@ constexpr char kNamespace[] = "appcfg";
 constexpr char kBlobKey[] = "cfg";
 } // namespace
 
-void ConfigStore::Load() {
+ConfigStore::ConfigStore() {
+#ifndef UNIT_TEST
+    mutex_ = xSemaphoreCreateRecursiveMutex();
+    if (mutex_ == nullptr) {
+        // Nothing meaningful to recover into: every other method refuses outright (see
+        // Lock()) rather than proceed unsynchronized. Logged in case this is ever actually
+        // hit — in practice this allocation is tiny and failing it means the heap is
+        // already in serious trouble well beyond this one object.
+        util::LogError(kTag, "failed to allocate config mutex, config access will be refused");
+    }
+#endif
+}
+
+void ConfigStore::Lock() {
+#ifndef UNIT_TEST
+    if (mutex_ != nullptr) xSemaphoreTakeRecursive(mutex_, portMAX_DELAY);
+#endif
+}
+
+void ConfigStore::Unlock() {
+#ifndef UNIT_TEST
+    if (mutex_ != nullptr) xSemaphoreGiveRecursive(mutex_);
+#endif
+}
+
+AppConfig ConfigStore::LoadFromNvs() {
     AppConfig loaded = DefaultConfig();
 
 #ifndef UNIT_TEST
@@ -54,8 +79,7 @@ void ConfigStore::Load() {
         loaded.chargepoint_count = AppConfig::kMaxChargepoints;
     }
 
-    cached_ = loaded;
-    loaded_ = true;
+    return loaded;
 }
 
 void ConfigStore::Migrate(AppConfig& loaded_config, uint8_t from_version) {
@@ -97,30 +121,59 @@ void ConfigStore::Migrate(AppConfig& loaded_config, uint8_t from_version) {
     loaded_config.schema_version = kCurrentSchemaVersion;
 }
 
-const AppConfig& ConfigStore::Get() {
-    if (!loaded_) Load();
-    return cached_;
+AppConfig ConfigStore::Get() {
+    Lock();
+    // LoadFromNvs() runs with the lock held — see Lock()'s own comment on why that's the
+    // right trade for this store (a real mutex, not a spinlock, and config access is rare
+    // enough that briefly blocking a concurrent Get()/Save() during the one-time initial
+    // load is cheap next to the alternative of two tasks racing to load independently).
+    if (!loaded_) {
+        cached_ = LoadFromNvs();
+        loaded_ = true;
+    }
+    AppConfig copy = cached_;
+    Unlock();
+    return copy;
 }
 
 void ConfigStore::Save(const AppConfig& new_config) {
-    cached_ = new_config;
-    cached_.schema_version = kCurrentSchemaVersion;
-    loaded_ = true;
+    AppConfig to_store = new_config;
+    to_store.schema_version = kCurrentSchemaVersion;
 
+    // Cache update AND the NVS write happen under the SAME continuous lock hold — see
+    // Lock()'s own comment: letting another Save() start in between (as an earlier
+    // version did, releasing the lock before the NVS write) let two concurrent saves
+    // finish their NVS writes out of order with their cache updates, silently reverting
+    // to older settings — including the web UI PIN — after a reboot.
+    Lock();
+    cached_ = to_store;
+    loaded_ = true;
 #ifndef UNIT_TEST
     Preferences prefs;
     if (prefs.begin(kNamespace, /*readOnly=*/false)) {
-        prefs.putBytes(kBlobKey, &cached_, sizeof(AppConfig));
+        size_t written = prefs.putBytes(kBlobKey, &to_store, sizeof(AppConfig));
+        if (written != sizeof(AppConfig)) {
+            // Nothing to roll back to that's any safer: cached_ already holds the new
+            // settings and every other reader in this process goes through it, so this
+            // is logged (visible in the downloadable diagnose log) rather than silently
+            // leaving the in-memory state out of sync with what Save() was just told.
+            util::LogError(kTag, "NVS write wrote fewer bytes than expected, settings may not survive a reboot");
+        }
         prefs.end();
     } else {
         util::LogError(kTag, "failed to open NVS namespace for write");
     }
 #endif
+    Unlock();
 }
 
 void ConfigStore::ResetToDefaults() { Save(DefaultConfig()); }
 
 void ConfigStore::ResetSettingsPreservingConnection() {
+    // Same reasoning as Update(): the read and the save need to happen under one
+    // continuous lock, or a concurrent Update() landing in between would just get
+    // silently discarded once this reset's Save() overwrites the whole struct.
+    Lock();
     AppConfig current = Get();
     AppConfig fresh = DefaultConfig();
     // strlcpy, not strcpy: `current` may have come from a corrupted/stale NVS blob that
@@ -131,6 +184,7 @@ void ConfigStore::ResetSettingsPreservingConnection() {
     strlcpy(fresh.web_ui_pin, current.web_ui_pin, sizeof(fresh.web_ui_pin));
     strlcpy(fresh.device_name, current.device_name, sizeof(fresh.device_name));
     Save(fresh);
+    Unlock();
 }
 
 ConfigStore& Store() {

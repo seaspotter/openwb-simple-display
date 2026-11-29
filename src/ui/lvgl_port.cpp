@@ -114,7 +114,13 @@ bool IsWithinSleepSchedule(const config::AppConfig& cfg) {
 // window only ever changes once a minute, so the caller refreshes it on the same
 // kScheduleCheckIntervalMs (30s) cadence already used for the dark-mode schedule instead
 // of doing a clock read+localtime_r 5x/second for no benefit.
-void ApplyScreenTimeout(bool* dimmed, bool in_sleep_window) {
+// Reads/writes AppState's dimmed flag directly rather than a function-local one: a direct
+// brightness change from the on-device settings screen or the web UI also needs to flip
+// this (see those call sites' own comments), and a second, task-local copy of the same
+// flag could only ever learn about that through this function's own edge-triggered check
+// below — which never fires for a change made outside of it. One flag, one source of
+// truth, read fresh every call instead of carried across calls by the caller.
+void ApplyScreenTimeout(bool in_sleep_window) {
     const config::AppConfig& cfg = config::Store().Get();
     uint32_t idle_ms = millis() - state::State().LastTouchMillis();
 
@@ -122,9 +128,9 @@ void ApplyScreenTimeout(bool* dimmed, bool in_sleep_window) {
     bool scheduled_sleep = in_sleep_window && idle_ms >= kScheduledSleepWakeGraceMs;
     bool should_be_dimmed = idle_timeout || scheduled_sleep;
 
-    if (should_be_dimmed != *dimmed) {
-        *dimmed = should_be_dimmed;
+    if (should_be_dimmed != state::State().IsBacklightDimmed()) {
         board::SetBacklight(should_be_dimmed ? 0 : cfg.brightness_pct);
+        state::State().SetBacklightDimmed(should_be_dimmed);
     }
 }
 
@@ -171,7 +177,6 @@ void LvglTask(void* /*param*/) {
     uint32_t last_tick = millis();
     uint32_t last_timeout_check = last_tick;
     uint32_t last_schedule_check = last_tick;
-    bool dimmed = false;
     bool in_sleep_window = false;
     ScreenMode screen_mode = ScreenMode::kBoot;
     for (;;) {
@@ -182,7 +187,7 @@ void LvglTask(void* /*param*/) {
 
         if (now - last_timeout_check >= kTimeoutCheckIntervalMs) {
             last_timeout_check = now;
-            ApplyScreenTimeout(&dimmed, in_sleep_window);
+            ApplyScreenTimeout(in_sleep_window);
             ApplyScreenTransition(&screen_mode);
         }
 

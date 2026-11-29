@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include <esp_lcd_panel_io.h>
+#include <esp_touch_gt911.h>
 
 #include "gt911_i2c_io.h"
 
@@ -15,6 +16,9 @@ uint16_t ReadU16Le(const uint8_t* buf) { return static_cast<uint16_t>(buf[0]) | 
 
 Gt911Diag ReadGt911Diag() {
     Gt911Diag result;
+    // Known at compile time — set regardless of whether anything below actually succeeds,
+    // so a failed read still reports the address it failed to read from instead of 0x00.
+    result.i2c_address = GT911_IO_I2C_CONFIG_DEV_ADDR;
 
     esp_lcd_panel_io_handle_t io = nullptr;
     if (OpenGt911Io(&io) != ESP_OK || io == nullptr) return result;

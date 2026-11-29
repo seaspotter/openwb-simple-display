@@ -42,6 +42,19 @@ public:
     void SetMqttConnected(bool connected);
     bool IsMqttConnected() const;
 
+    // Counts ARDUINO_EVENT_WIFI_STA_DISCONNECTED since boot (net_task.cpp registers the
+    // listener once station mode is actually up, so AP-mode/portal churn during first-boot
+    // provisioning never counts) — surfaced in /api/debug as a quick signal for "is this
+    // unit's WiFi flaky" without needing a router's own client log.
+    void IncrementWifiDisconnectCount();
+    uint32_t GetWifiDisconnectCount() const;
+
+    // Live mirror of lvgl_port.cpp's own dimmed/not-dimmed decision (screen_timeout_s and/or
+    // the sleep schedule) — the UI task is the only thing that knows this moment-to-moment;
+    // /api/debug can't recompute it without duplicating that logic.
+    void SetBacklightDimmed(bool dimmed);
+    bool IsBacklightDimmed() const;
+
     // Drives the UI task's boot -> provisioning/status screen transition (see
     // lvgl_port.cpp); written by the net task, read by the UI task.
     void SetProvisioningActive(bool active);
@@ -69,6 +82,11 @@ public:
     // the user's finger — and usually attention — has left the slider.
     void SetPendingBrightnessSave(uint8_t percent, uint32_t now_ms);
     bool TryTakePendingBrightnessSave(uint32_t now_ms, uint32_t debounce_ms, uint8_t* out_percent);
+    // Called wherever brightness is persisted by a path OTHER than this debounce (the web
+    // UI's /api/config writes it immediately, synchronously) — without this, an on-device
+    // slider touch from moments earlier could still be sitting in its debounce window and
+    // land after the web write, overwriting it in NVS with the older on-device value.
+    void CancelPendingBrightnessSave();
 
     static constexpr uint8_t kMaxDiscoveredChargepoints = 8;
 
@@ -91,6 +109,8 @@ private:
     openwb::GlobalStatus global_{};
     uint32_t last_touch_ms_ = 0;
     bool mqtt_connected_ = false;
+    uint32_t wifi_disconnect_count_ = 0;
+    bool backlight_dimmed_ = false;
     bool provisioning_active_ = false;
     bool network_ready_ = false;
     char ip_address_[16] = "";

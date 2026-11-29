@@ -42,6 +42,11 @@ void OnBrightnessStep(lv_event_t* e) {
 
     lv_label_set_text_fmt(state->value_label, "%d %%", static_cast<int>(state->value_pct));
     board::SetBacklight(static_cast<uint8_t>(state->value_pct));
+    // A manual brightness change always means "not dimmed" — keeps AppState's mirror (see
+    // its own comment) from going stale the way lvgl_port.cpp's ApplyScreenTimeout would
+    // otherwise leave it: that function only updates the mirror on ITS OWN dimmed<->lit
+    // transitions, so it never finds out about a brightness change made from here.
+    state::State().SetBacklightDimmed(false);
     // Debounced, not written here directly: the NVS write itself blocks for long enough
     // to glitch the display if done on this task, which shares a core with rendering.
     state::State().SetPendingBrightnessSave(static_cast<uint8_t>(state->value_pct), lv_tick_get());

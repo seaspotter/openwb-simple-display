@@ -8,6 +8,7 @@
 #include <LittleFS.h>
 #include <WiFi.h>
 
+#include <esp_heap_caps.h>
 #include <esp_system.h>
 
 #include "app_config_build.h"
@@ -26,6 +27,25 @@ namespace {
 
 constexpr const char* kMasked = "********";
 constexpr char kTag[] = "api_routes";
+
+// MQTT-sourced strings (vehicle name, chargemode, state/fault text) end up interpolated
+// directly into the plain-text diagnose log — an embedded newline in one of those would
+// let it masquerade as a separate, fabricated log line to whoever reads the download.
+// Replaces newlines/carriage-returns with a space and drops other non-printable bytes;
+// truncates to out_size - 1 like any bounded copy.
+void SanitizeForLogLine(const char* in, char* out, size_t out_size) {
+    size_t out_i = 0;
+    for (size_t in_i = 0; in[in_i] != '\0' && out_i + 1 < out_size; ++in_i) {
+        char c = in[in_i];
+        if (c == '\n' || c == '\r') {
+            out[out_i++] = ' ';
+        } else if (static_cast<unsigned char>(c) >= 0x20) {
+            out[out_i++] = c;
+        }
+        // other control characters (< 0x20, not \n/\r) are dropped entirely
+    }
+    out[out_i] = '\0';
+}
 
 // Global, not per-IP: this device has one legitimate user at a time, so the simplicity
 // of a single shared counter outweighs tracking individual source addresses. Not a
@@ -243,7 +263,27 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
     });
 
     if (body["brightness_pct"].is<int>()) {
+        // AppState updated BEFORE the hardware call, not after: ApplyScreenTimeout
+        // (lvgl_port.cpp) runs on an independent 200ms timer and reads both of these —
+        // doing it first means that tick never has a chance to observe "still the old
+        // idle time, still marked dimmed" in between this call and board::SetBacklight()
+        // actually lighting it up.
+        //
+        // Both matter, not just the dimmed flag: without NoteTouch, idle_ms is still
+        // however long the screen had already been idle-dimmed for, so the very next
+        // ApplyScreenTimeout tick sees that same expired idle time and immediately dims
+        // it straight back off again — this request is not a touch, so lvgl_port.cpp's
+        // own idle-timeout check would otherwise never learn the backlight is lit again
+        // (see screen_settings.cpp's OnBrightnessStep for the on-device equivalent, which
+        // doesn't need this: a slider tap is itself a real touch event already).
+        state::State().NoteTouch(millis());
+        state::State().SetBacklightDimmed(false);
         board::SetBacklight(static_cast<uint8_t>(std::clamp<int>(body["brightness_pct"], 0, 100)));
+        // The Update() call above already persisted this synchronously — if an on-device
+        // slider touch from moments earlier is still sitting in its debounce window (see
+        // AppState::SetPendingBrightnessSave), it would otherwise land afterward and
+        // silently overwrite this with its own, older value.
+        state::State().CancelPendingBrightnessSave();
     }
     // Caller sends the response; CheckAuth() already did on failure.
     return true;
@@ -382,9 +422,39 @@ void HandleGetDebug(AsyncWebServerRequest* request) {
     JsonDocument doc;
     PopulateBasicInfo(doc);
     doc["reset_reason"] = ResetReasonToString(esp_reset_reason());
+    doc["min_free_heap"] = ESP.getMinFreeHeap();
+    doc["largest_free_block"] = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    doc["idf_version"] = ESP.getSdkVersion();
+    doc["arduino_core_version"] = ESP_ARDUINO_VERSION_STR;
+    doc["wifi_disconnect_count"] = state::State().GetWifiDisconnectCount();
+    doc["wifi_channel"] = WiFi.channel();
+
+    ota::OtaPartitionDiag ota_diag = ota::GetOtaPartitionDiag();
+    doc["ota_running_label"] = ota_diag.running_label;
+    doc["ota_running_state"] = ota_diag.running_state;
+    doc["ota_running_build"] = ota_diag.running_build_date;
+    doc["ota_other_present"] = ota_diag.other_present;
+    doc["ota_other_label"] = ota_diag.other_label;
+    doc["ota_other_inspected"] = ota_diag.other_inspected;
+    doc["ota_other_image_valid"] = ota_diag.other_image_valid;
+    doc["ota_other_build"] = ota_diag.other_build_date;
+    doc["ota_other_state"] = ota_diag.other_state;
 
     const config::AppConfig& cfg = config::Store().Get();
     doc["rotation"] = cfg.rotation;
+    doc["brightness_pct"] = cfg.brightness_pct;
+    doc["backlight_dimmed"] = state::State().IsBacklightDimmed();
+    doc["screen_timeout_s"] = cfg.screen_timeout_s;
+    doc["dark_mode"] = cfg.dark_mode;
+    doc["dark_mode_schedule"] = cfg.dark_mode_schedule;
+    doc["sleep_schedule_enabled"] = cfg.sleep_schedule_enabled;
+    doc["web_ui_pin_set"] = cfg.web_ui_pin[0] != '\0';
+    doc["mqtt_host_set"] = cfg.mqtt_host[0] != '\0';
+    doc["mqtt_port"] = cfg.mqtt_port;
+    doc["mqtt_use_tls"] = cfg.mqtt_use_tls;
+    doc["chargepoint_count"] = cfg.chargepoint_count;
+    doc["ota_auto_check"] = cfg.ota_auto_check;
+    doc["ota_auto_install"] = cfg.ota_auto_install;
     doc["touch_calibrated"] = cfg.touch_calibrated;
     doc["touch_scale_x"] = cfg.touch_scale_x;
     doc["touch_offset_x"] = cfg.touch_offset_x;
@@ -403,16 +473,191 @@ void HandleGetDebug(AsyncWebServerRequest* request) {
     doc["gt911_y_output_max"] = gt911.y_output_max;
     doc["gt911_touch_level"] = gt911.touch_level;
     doc["gt911_screen_leave_level"] = gt911.screen_leave_level;
+    doc["gt911_i2c_address"] = gt911.i2c_address;
+
+    // Same live openWB snapshot the downloaded log includes — a caller using only this
+    // JSON endpoint (not the log download) was otherwise missing it entirely.
+    doc["mqtt_connected"] = state::State().IsMqttConnected();
+    openwb::GlobalStatus global = state::State().GetGlobalStatus();
+    doc["global_valid"] = global.valid;
+    if (global.valid) {
+        doc["global_age_s"] = (millis() - global.last_update_ms) / 1000;
+        doc["pv_power_w"] = global.pv_power_w;
+        doc["grid_power_w"] = global.grid_power_w;
+        doc["battery_power_w"] = global.battery_power_w;
+        doc["battery_soc_percent"] = global.battery_soc_percent;
+        doc["consumer_power_w"] = global.consumer_power_w;
+        doc["home_consumption_w"] = global.home_consumption_w;
+        doc["meter_power_w"] = global.meter_power_w;
+    }
+    JsonArray chargepoints = doc["chargepoints"].to<JsonArray>();
+    // Every configured chargepoint gets an entry, not just the ones with data so far —
+    // same as /api/status's own loop (WriteChargepointJson's own "valid" field is what
+    // tells a reader apart "no data yet/lost" from "confirmed idle at 0 W").
+    for (uint8_t i = 0; i < cfg.chargepoint_count && i < config::AppConfig::kMaxChargepoints; ++i) {
+        openwb::ChargepointStatus cp = state::State().GetChargepointStatus(i);
+        // A slot with no data yet defaults to id == 0, which isn't a real openWB
+        // chargepoint id — without this, a reader can't tell which configured chargepoint
+        // is the missing one.
+        if (!cp.valid) cp.id = cfg.chargepoint_ids[i];
+        JsonObject obj = chargepoints.add<JsonObject>();
+        WriteChargepointJson(obj, cp); // includes state_str/fault_str — see its own fields
+        if (cp.valid) obj["age_s"] = (millis() - cp.last_update_ms) / 1000;
+    }
 
     SendJson(request, doc);
 }
 
-// Plain text, not JSON — meant to be downloaded and pasted/attached to a bug report.
+// Plain text, not JSON — meant to be downloaded and pasted/attached to a bug report as-is,
+// so it carries every fact /api/debug does (plus a live openWB snapshot the JSON endpoint
+// doesn't bother with) up front, rather than making whoever reads it fetch that separately.
+// No secrets: broker host/credentials/WiFi SSID are deliberately left out, same bar as
+// /api/debug's own fields.
 void HandleGetDebugLog(AsyncWebServerRequest* request) {
     if (!CheckAuth(request)) return;
-    char buf[4096];
-    util::ReadDebugLog(buf, sizeof(buf));
-    AsyncWebServerResponse* response = request->beginResponse(200, "text/plain", buf);
+
+    const config::AppConfig& cfg = config::Store().Get();
+    board::Gt911Diag gt911 = board::ReadGt911Diag();
+    ota::OtaPartitionDiag ota_diag = ota::GetOtaPartitionDiag();
+
+    String body;
+    // Header is ~900 bytes worst case, up to kMaxChargepoints lines of ~120 bytes each,
+    // plus the full 4096-byte log tail appended at the end — sized for all of it at once
+    // so this doesn't repeatedly grow/copy on a memory-constrained web-server task.
+    body.reserve(1100 + config::AppConfig::kMaxChargepoints * 500 + 4096);
+    char line[384];
+
+    snprintf(line, sizeof(line), "%s %s\n", PROJECT_NAME, FW_VERSION);
+    body += line;
+    snprintf(line, sizeof(line), "Gebaut: %s, ESP-IDF %s, Arduino %s\n", ota_diag.running_build_date,
+             ESP.getSdkVersion(), ESP_ARDUINO_VERSION_STR);
+    body += line;
+    snprintf(line, sizeof(line), "Laufzeit %lus, Neustartgrund %s, Trennungen %u\n",
+             static_cast<unsigned long>(millis() / 1000), ResetReasonToString(esp_reset_reason()),
+             static_cast<unsigned>(state::State().GetWifiDisconnectCount()));
+    body += line;
+    snprintf(line, sizeof(line), "WLAN %d dBm, Kanal %d\n", WiFi.RSSI(), WiFi.channel());
+    body += line;
+    snprintf(line, sizeof(line), "RAM frei %u/%u, minimal %u, größter Block %u; PSRAM frei %u/%u\n",
+             ESP.getFreeHeap(), ESP.getHeapSize(), ESP.getMinFreeHeap(),
+             static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+             ESP.getPsramSize() > 0 ? ESP.getFreePsram() : 0, ESP.getPsramSize());
+    body += line;
+    snprintf(line, sizeof(line), "Chip %s, %.1f °C, Flash %u Byte\n", ESP.getChipModel(), temperatureRead(),
+             ESP.getFlashChipSize());
+    body += line;
+    body += "\n";
+
+    snprintf(line, sizeof(line), "Laufende Firmware (%s): Zustand %s, gebaut %s\n", ota_diag.running_label,
+             ota_diag.running_state, ota_diag.running_build_date);
+    body += line;
+    if (ota_diag.other_present) {
+        const char* image_status = !ota_diag.other_inspected
+                                        ? "nicht geprüft (Installation läuft oder Lesefehler)"
+                                        : (ota_diag.other_image_valid ? "startfähiges Image" : "kein gültiges Image");
+        snprintf(line, sizeof(line), "Anderer Firmware-Platz (%s): %s, Zustand %s, gebaut %s\n", ota_diag.other_label,
+                 image_status, ota_diag.other_state, ota_diag.other_build_date);
+        body += line;
+    }
+    body += "\n";
+
+    snprintf(line, sizeof(line),
+             "Bildschirm: Helligkeit %u%%, %s, Drehung %u°, Timeout %us, Dark Mode %s\n", cfg.brightness_pct,
+             state::State().IsBacklightDimmed() ? "abgedunkelt" : "an", cfg.rotation, cfg.screen_timeout_s,
+             cfg.dark_mode ? "an" : "aus");
+    body += line;
+    snprintf(line, sizeof(line), "Touch: kalibriert %s, scale=%.4f,%.4f offset=%.4f,%.4f\n",
+             cfg.touch_calibrated ? "ja" : "nein", cfg.touch_scale_x, cfg.touch_scale_y, cfg.touch_offset_x,
+             cfg.touch_offset_y);
+    body += line;
+    snprintf(line, sizeof(line),
+             "GT911: lesbar %s, Adresse 0x%02X, Produkt %s, Firmware 0x%04x, Hersteller 0x%02x, Konfiguration "
+             "0x%02x\n",
+             gt911.read_ok ? "ja" : "nein", gt911.i2c_address, gt911.product_id, gt911.firmware_id, gt911.vendor_id,
+             gt911.config_version);
+    body += line;
+    snprintf(line, sizeof(line), "  eingestellte Auflösung %ux%u\n", gt911.reported_resolution_x,
+             gt911.reported_resolution_y);
+    body += line;
+    snprintf(line, sizeof(line), "  Output-Max %ux%u, Touch-Level %u, Screen-Leave-Level %u\n", gt911.x_output_max,
+             gt911.y_output_max, gt911.touch_level, gt911.screen_leave_level);
+    body += line;
+    body += "\n";
+
+    snprintf(line, sizeof(line), "Einstellungen: Broker %s, Port %u, TLS %s, Ladepunkte %u, Auto-Update %s/%s\n",
+             cfg.mqtt_host[0] != '\0' ? "gesetzt" : "nicht gesetzt", cfg.mqtt_port, cfg.mqtt_use_tls ? "an" : "aus",
+             cfg.chargepoint_count, cfg.ota_auto_check ? "prüfen" : "aus",
+             cfg.ota_auto_install ? "installieren" : "nur benachrichtigen");
+    body += line;
+    snprintf(line, sizeof(line), "  Web-UI-PIN %s, Dark-Mode-Zeitplan %u, Sleep-Zeitplan %s\n",
+             cfg.web_ui_pin[0] != '\0' ? "gesetzt" : "nicht gesetzt", cfg.dark_mode_schedule,
+             cfg.sleep_schedule_enabled ? "an" : "aus");
+    body += line;
+    body += "\n";
+
+    // A value here is the last one ever received, not necessarily a current one — MQTT
+    // disconnecting after a while leaves `valid` true forever, so the age alongside each
+    // value is what actually tells a reader whether to trust it as "now" or treat it as
+    // stale history.
+    snprintf(line, sizeof(line), "openWB: MQTT %s\n", state::State().IsMqttConnected() ? "verbunden" : "getrennt");
+    body += line;
+    openwb::GlobalStatus global = state::State().GetGlobalStatus();
+    if (global.valid) {
+        snprintf(line, sizeof(line),
+                 "  (vor %lus) PV %.0f W, Netz %.0f W, Batterie %.0f W (%.0f%%), Verbraucher %.0f W, "
+                 "Hausverbrauch %.0f W, Zähler %.0f W\n",
+                 static_cast<unsigned long>((millis() - global.last_update_ms) / 1000), global.pv_power_w,
+                 global.grid_power_w, global.battery_power_w, global.battery_soc_percent, global.consumer_power_w,
+                 global.home_consumption_w, global.meter_power_w);
+        body += line;
+    } else {
+        body += "  keine Daten empfangen\n";
+    }
+    // Every configured chargepoint gets an entry, even with no data yet/lost — otherwise
+    // a reader can't tell "nothing wrong, just idle" apart from "this one's missing".
+    for (uint8_t i = 0; i < cfg.chargepoint_count && i < config::AppConfig::kMaxChargepoints; ++i) {
+        openwb::ChargepointStatus cp = state::State().GetChargepointStatus(i);
+        if (!cp.valid) {
+            snprintf(line, sizeof(line), "  Ladepunkt %u: keine Daten empfangen\n", cfg.chargepoint_ids[i]);
+            body += line;
+            continue;
+        }
+        // name/chargemode/connected_vehicle_name/state_str/fault_str all ultimately come
+        // from openWB over MQTT, not from this device — sanitized before going into the
+        // log so an embedded newline in one can't masquerade as a separate, fabricated
+        // log line.
+        char name[sizeof(cp.name)];
+        SanitizeForLogLine(cp.name, name, sizeof(name));
+        char vehicle[sizeof(cp.connected_vehicle_name)];
+        SanitizeForLogLine(cp.connected_vehicle_name, vehicle, sizeof(vehicle));
+        char chargemode[sizeof(cp.chargemode)];
+        SanitizeForLogLine(cp.chargemode, chargemode, sizeof(chargemode));
+        snprintf(line, sizeof(line),
+                 "  Ladepunkt %u \"%s\" (vor %lus): angesteckt %s, lädt %s, gesperrt %s, %.0f W (%u Phasen, %.0f A), "
+                 "geladen %.0f Wh, Modus %s, Fahrzeug \"%s\" (%.0f%%)\n",
+                 cp.id, name, static_cast<unsigned long>((millis() - cp.last_update_ms) / 1000),
+                 cp.plugged ? "ja" : "nein", cp.charging ? "ja" : "nein", cp.locked ? "ja" : "nein", cp.power_w,
+                 cp.phases_in_use, cp.evse_current_a, cp.energy_charged_wh, chargemode, vehicle, cp.soc_percent);
+        body += line;
+
+        if (cp.fault_state != 0) {
+            char fault[sizeof(cp.fault_str)];
+            SanitizeForLogLine(cp.fault_str, fault, sizeof(fault));
+            snprintf(line, sizeof(line), "    Fehler %u: %s\n", cp.fault_state, fault);
+            body += line;
+        }
+        char state_str[sizeof(cp.state_str)];
+        SanitizeForLogLine(cp.state_str, state_str, sizeof(state_str));
+        snprintf(line, sizeof(line), "    %s\n", state_str);
+        body += line;
+    }
+    body += "\n----\n";
+
+    char log_buf[4096];
+    util::ReadDebugLog(log_buf, sizeof(log_buf));
+    body += log_buf;
+
+    AsyncWebServerResponse* response = request->beginResponse(200, "text/plain", body);
     response->addHeader("Content-Disposition", "attachment; filename=\"openwb-display-debug-log.txt\"");
     request->send(response);
 }

@@ -364,4 +364,85 @@ void MarkAppValidAfterSuccessfulBoot() {
     }
 }
 
+namespace {
+const char* OtaImgStateToString(esp_ota_img_states_t state) {
+    switch (state) {
+    case ESP_OTA_IMG_NEW: return "new";
+    case ESP_OTA_IMG_PENDING_VERIFY: return "pending_verify";
+    case ESP_OTA_IMG_VALID: return "valid";
+    case ESP_OTA_IMG_INVALID: return "invalid";
+    case ESP_OTA_IMG_ABORTED: return "aborted";
+    case ESP_OTA_IMG_UNDEFINED: return "undefined";
+    default: return "unknown";
+    }
+}
+} // namespace
+
+OtaPartitionDiag GetOtaPartitionDiag() {
+    OtaPartitionDiag diag;
+
+    const esp_partition_t* running = esp_ota_get_running_partition();
+    if (running != nullptr) {
+        strlcpy(diag.running_label, running->label, sizeof(diag.running_label));
+        esp_ota_img_states_t state;
+        if (esp_ota_get_state_partition(running, &state) == ESP_OK) {
+            strlcpy(diag.running_state, OtaImgStateToString(state), sizeof(diag.running_state));
+        }
+        esp_app_desc_t desc;
+        if (esp_ota_get_partition_description(running, &desc) == ESP_OK) {
+            // %.16s, not %s: desc.date/time are char[16], not guaranteed NUL-terminated by
+            // the struct's own contract if a descriptor is ever corrupted — the precision
+            // bounds the read to the field's actual size regardless.
+            snprintf(diag.running_build_date, sizeof(diag.running_build_date), "%.16s %.16s", desc.date, desc.time);
+        }
+    }
+
+    // Partition-table lookup only (no flash content read), so this part is safe to do
+    // even during an active install — only the content reads below need to be skipped then.
+    const esp_partition_t* other = esp_ota_get_next_update_partition(nullptr);
+    if (other != nullptr && (running == nullptr || other->address != running->address)) {
+        diag.other_present = true;
+        strlcpy(diag.other_label, other->label, sizeof(diag.other_label));
+
+        // Skipped during an active install: that's the one time this partition's contents
+        // are actually being erased/rewritten on another task, and a descriptor read
+        // caught mid-write could pass the magic-word check against a partial header and
+        // falsely report a half-flashed slot as a valid image. Note this is still only a
+        // header check, not a full content/CRC verification — esp_ota_ops.h's own flashing
+        // path (not this diagnostic) is what actually guarantees a bad image won't boot.
+        if (!g_install_in_progress) {
+            // other_inspected reflects whether the descriptor READ succeeded, not whether
+            // its magic word matched — otherwise a transient flash read error looks
+            // identical to a genuinely empty/invalid slot in the diagnostics.
+            esp_app_desc_t desc;
+            bool magic_ok = false;
+            if (esp_ota_get_partition_description(other, &desc) == ESP_OK) {
+                diag.other_inspected = true;
+                magic_ok = desc.magic_word == ESP_APP_DESC_MAGIC_WORD;
+                if (magic_ok) {
+                    snprintf(diag.other_build_date, sizeof(diag.other_build_date), "%.16s %.16s", desc.date, desc.time);
+                }
+            }
+
+            esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+            bool have_state = esp_ota_get_state_partition(other, &state) == ESP_OK;
+            if (have_state) {
+                strlcpy(diag.other_state, OtaImgStateToString(state), sizeof(diag.other_state));
+            }
+
+            // A descriptor header surviving doesn't mean the bootloader will actually
+            // accept this slot — a previously-flashed image that failed verification or
+            // got rolled back keeps its (still intact) descriptor but is marked
+            // INVALID/ABORTED, and would never actually be booted. All three checks have
+            // to pass for "bootable" to mean what it says — failing closed (not "assume
+            // fine") if the state lookup itself didn't succeed, since an unreadable state
+            // is itself not something to call bootable.
+            diag.other_image_valid =
+                magic_ok && have_state && state != ESP_OTA_IMG_INVALID && state != ESP_OTA_IMG_ABORTED;
+        }
+    }
+
+    return diag;
+}
+
 } // namespace ota
