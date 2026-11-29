@@ -85,7 +85,8 @@ struct AppConfig {
     // Linear correction applied to raw touch-controller coordinates, in the panel's own
     // native (pre-rotation) coordinate space: calibrated = raw * scale + offset, clamped
     // to the panel's resolution. Identity (1, 0) until the person runs the calibration
-    // wizard (web UI or on-device Settings screen — see screen_touch_calibration.cpp),
+    // wizard (web UI, or the on-device long-press actions menu — see
+    // screen_touch_calibration.cpp),
     // which corrects for a touch digitizer that's physically bonded slightly offset (or,
     // less commonly, scaled) relative to the LCD panel beneath it — a per-unit assembly
     // tolerance, not something a single firmware default could account for.
