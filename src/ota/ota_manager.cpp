@@ -394,25 +394,31 @@ OtaPartitionDiag GetOtaPartitionDiag() {
         }
     }
 
-    // Skipped entirely during an active install: that's the one time this partition's
-    // contents are actually being erased/rewritten on another task, and a descriptor read
-    // caught mid-write could pass the magic-word check against a partial header and
-    // falsely report a half-flashed slot as a valid, bootable image.
-    const esp_partition_t* other =
-        g_install_in_progress ? nullptr : esp_ota_get_next_update_partition(nullptr);
+    // Partition-table lookup only (no flash content read), so this part is safe to do
+    // even during an active install — only the content reads below need to be skipped then.
+    const esp_partition_t* other = esp_ota_get_next_update_partition(nullptr);
     if (other != nullptr && (running == nullptr || other->address != running->address)) {
         diag.other_present = true;
         strlcpy(diag.other_label, other->label, sizeof(diag.other_label));
 
-        esp_app_desc_t desc;
-        if (esp_ota_get_partition_description(other, &desc) == ESP_OK && desc.magic_word == ESP_APP_DESC_MAGIC_WORD) {
-            diag.other_image_valid = true;
-            snprintf(diag.other_build_date, sizeof(diag.other_build_date), "%s %s", desc.date, desc.time);
-        }
+        // Skipped during an active install: that's the one time this partition's contents
+        // are actually being erased/rewritten on another task, and a descriptor read
+        // caught mid-write could pass the magic-word check against a partial header and
+        // falsely report a half-flashed slot as a valid image. Note this is still only a
+        // header check, not a full content/CRC verification — esp_ota_ops.h's own flashing
+        // path (not this diagnostic) is what actually guarantees a bad image won't boot.
+        if (!g_install_in_progress) {
+            esp_app_desc_t desc;
+            if (esp_ota_get_partition_description(other, &desc) == ESP_OK &&
+                desc.magic_word == ESP_APP_DESC_MAGIC_WORD) {
+                diag.other_image_valid = true;
+                snprintf(diag.other_build_date, sizeof(diag.other_build_date), "%s %s", desc.date, desc.time);
+            }
 
-        esp_ota_img_states_t state;
-        if (esp_ota_get_state_partition(other, &state) == ESP_OK) {
-            strlcpy(diag.other_state, OtaImgStateToString(state), sizeof(diag.other_state));
+            esp_ota_img_states_t state;
+            if (esp_ota_get_state_partition(other, &state) == ESP_OK) {
+                strlcpy(diag.other_state, OtaImgStateToString(state), sizeof(diag.other_state));
+            }
         }
     }
 

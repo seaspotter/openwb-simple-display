@@ -10,6 +10,14 @@
 #include <Preferences.h>
 #endif
 
+#ifdef UNIT_TEST
+#define LOCK() ((void)0)
+#define UNLOCK() ((void)0)
+#else
+#define LOCK() xSemaphoreTake(mutex_, portMAX_DELAY)
+#define UNLOCK() xSemaphoreGive(mutex_)
+#endif
+
 namespace config {
 namespace {
 constexpr char kTag[] = "config_store";
@@ -17,7 +25,13 @@ constexpr char kNamespace[] = "appcfg";
 constexpr char kBlobKey[] = "cfg";
 } // namespace
 
-void ConfigStore::Load() {
+ConfigStore::ConfigStore() {
+#ifndef UNIT_TEST
+    mutex_ = xSemaphoreCreateMutex();
+#endif
+}
+
+AppConfig ConfigStore::LoadFromNvs() {
     AppConfig loaded = DefaultConfig();
 
 #ifndef UNIT_TEST
@@ -54,8 +68,7 @@ void ConfigStore::Load() {
         loaded.chargepoint_count = AppConfig::kMaxChargepoints;
     }
 
-    cached_ = loaded;
-    loaded_ = true;
+    return loaded;
 }
 
 void ConfigStore::Migrate(AppConfig& loaded_config, uint8_t from_version) {
@@ -97,20 +110,50 @@ void ConfigStore::Migrate(AppConfig& loaded_config, uint8_t from_version) {
     loaded_config.schema_version = kCurrentSchemaVersion;
 }
 
-const AppConfig& ConfigStore::Get() {
-    if (!loaded_) Load();
-    return cached_;
+AppConfig ConfigStore::Get() {
+    LOCK();
+    bool need_load = !loaded_;
+    UNLOCK();
+
+    if (need_load) {
+        // Done without the lock held: this hits NVS flash I/O, which could otherwise
+        // starve every other task's Get()/Save() call for the duration.
+        AppConfig loaded = LoadFromNvs();
+        LOCK();
+        // Double-checked: two tasks can both have seen need_load == true and both loaded
+        // from NVS independently (redundant work, not a correctness problem on its own),
+        // but only the first one to re-acquire the lock here should actually win —
+        // otherwise a second Save() landing between the two loads could be clobbered by
+        // the second, stale load clobbering it back.
+        if (!loaded_) {
+            cached_ = loaded;
+            loaded_ = true;
+        }
+        UNLOCK();
+    }
+
+    LOCK();
+    AppConfig copy = cached_;
+    UNLOCK();
+    return copy;
 }
 
 void ConfigStore::Save(const AppConfig& new_config) {
-    cached_ = new_config;
-    cached_.schema_version = kCurrentSchemaVersion;
-    loaded_ = true;
+    AppConfig to_store = new_config;
+    to_store.schema_version = kCurrentSchemaVersion;
 
+    LOCK();
+    cached_ = to_store;
+    loaded_ = true;
+    UNLOCK();
+
+    // NVS write happens outside the lock, from `to_store` (a local copy independent of
+    // `cached_`) — so a concurrent Get() never blocks on flash I/O, and never sees a
+    // half-written `cached_` either, since that assignment above already completed.
 #ifndef UNIT_TEST
     Preferences prefs;
     if (prefs.begin(kNamespace, /*readOnly=*/false)) {
-        prefs.putBytes(kBlobKey, &cached_, sizeof(AppConfig));
+        prefs.putBytes(kBlobKey, &to_store, sizeof(AppConfig));
         prefs.end();
     } else {
         util::LogError(kTag, "failed to open NVS namespace for write");

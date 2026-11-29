@@ -439,6 +439,34 @@ void HandleGetDebug(AsyncWebServerRequest* request) {
     doc["gt911_screen_leave_level"] = gt911.screen_leave_level;
     doc["gt911_i2c_address"] = gt911.i2c_address;
 
+    // Same live openWB snapshot the downloaded log includes — a caller using only this
+    // JSON endpoint (not the log download) was otherwise missing it entirely.
+    doc["mqtt_connected"] = state::State().IsMqttConnected();
+    openwb::GlobalStatus global = state::State().GetGlobalStatus();
+    doc["global_valid"] = global.valid;
+    if (global.valid) {
+        doc["global_age_s"] = (millis() - global.last_update_ms) / 1000;
+        doc["pv_power_w"] = global.pv_power_w;
+        doc["grid_power_w"] = global.grid_power_w;
+        doc["battery_power_w"] = global.battery_power_w;
+        doc["battery_soc_percent"] = global.battery_soc_percent;
+        doc["home_consumption_w"] = global.home_consumption_w;
+    }
+    JsonArray chargepoints = doc["chargepoints"].to<JsonArray>();
+    for (uint8_t i = 0; i < cfg.chargepoint_count; ++i) {
+        openwb::ChargepointStatus cp = state::State().GetChargepointStatus(i);
+        if (!cp.valid) continue;
+        JsonObject obj = chargepoints.add<JsonObject>();
+        obj["id"] = cp.id;
+        obj["age_s"] = (millis() - cp.last_update_ms) / 1000;
+        obj["plugged"] = cp.plugged;
+        obj["charging"] = cp.charging;
+        obj["power_w"] = cp.power_w;
+        obj["chargemode"] = cp.chargemode;
+        obj["connected_vehicle_name"] = cp.connected_vehicle_name;
+        obj["soc_percent"] = cp.soc_percent;
+    }
+
     SendJson(request, doc);
 }
 
@@ -458,7 +486,7 @@ void HandleGetDebugLog(AsyncWebServerRequest* request) {
     // Header is ~900 bytes worst case, up to kMaxChargepoints lines of ~120 bytes each,
     // plus the full 4096-byte log tail appended at the end — sized for all of it at once
     // so this doesn't repeatedly grow/copy on a memory-constrained web-server task.
-    body.reserve(900 + config::AppConfig::kMaxChargepoints * 120 + 4096);
+    body.reserve(1100 + config::AppConfig::kMaxChargepoints * 150 + 4096);
     char line[384];
 
     snprintf(line, sizeof(line), "%s %s\n", PROJECT_NAME, FW_VERSION);
@@ -516,26 +544,37 @@ void HandleGetDebugLog(AsyncWebServerRequest* request) {
     body += line;
     body += "\n";
 
-    snprintf(line, sizeof(line), "Einstellungen: Broker %s, Port %u, Ladepunkte %u, Auto-Update %s\n",
-             cfg.mqtt_host[0] != '\0' ? "gesetzt" : "nicht gesetzt", cfg.mqtt_port, cfg.chargepoint_count,
-             cfg.ota_auto_check ? "an" : "aus");
+    snprintf(line, sizeof(line), "Einstellungen: Broker %s, Port %u, TLS %s, Ladepunkte %u, Auto-Update %s/%s\n",
+             cfg.mqtt_host[0] != '\0' ? "gesetzt" : "nicht gesetzt", cfg.mqtt_port, cfg.mqtt_use_tls ? "an" : "aus",
+             cfg.chargepoint_count, cfg.ota_auto_check ? "prüfen" : "aus",
+             cfg.ota_auto_install ? "installieren" : "nur benachrichtigen");
+    body += line;
+    snprintf(line, sizeof(line), "  Web-UI-PIN %s, Dark-Mode-Zeitplan %u, Sleep-Zeitplan %s\n",
+             cfg.web_ui_pin[0] != '\0' ? "gesetzt" : "nicht gesetzt", cfg.dark_mode_schedule,
+             cfg.sleep_schedule_enabled ? "an" : "aus");
     body += line;
     body += "\n";
 
+    // A value here is the last one ever received, not necessarily a current one — MQTT
+    // disconnecting after a while leaves `valid` true forever, so the age alongside each
+    // value is what actually tells a reader whether to trust it as "now" or treat it as
+    // stale history.
     snprintf(line, sizeof(line), "openWB: MQTT %s\n", state::State().IsMqttConnected() ? "verbunden" : "getrennt");
     body += line;
     openwb::GlobalStatus global = state::State().GetGlobalStatus();
     if (global.valid) {
-        snprintf(line, sizeof(line), "  PV %.0f W, Netz %.0f W, Batterie %.0f W (%.0f%%), Hausverbrauch %.0f W\n",
-                 global.pv_power_w, global.grid_power_w, global.battery_power_w, global.battery_soc_percent,
-                 global.home_consumption_w);
+        snprintf(line, sizeof(line),
+                 "  (vor %lus) PV %.0f W, Netz %.0f W, Batterie %.0f W (%.0f%%), Hausverbrauch %.0f W\n",
+                 static_cast<unsigned long>((millis() - global.last_update_ms) / 1000), global.pv_power_w,
+                 global.grid_power_w, global.battery_power_w, global.battery_soc_percent, global.home_consumption_w);
         body += line;
     }
     for (uint8_t i = 0; i < cfg.chargepoint_count; ++i) {
         openwb::ChargepointStatus cp = state::State().GetChargepointStatus(i);
         if (!cp.valid) continue;
         snprintf(line, sizeof(line),
-                 "  Ladepunkt %u: angesteckt %s, lädt %s, %.0f W, Modus %s, Fahrzeug \"%s\" (%.0f%%)\n", cp.id,
+                 "  Ladepunkt %u (vor %lus): angesteckt %s, lädt %s, %.0f W, Modus %s, Fahrzeug \"%s\" (%.0f%%)\n",
+                 cp.id, static_cast<unsigned long>((millis() - cp.last_update_ms) / 1000),
                  cp.plugged ? "ja" : "nein", cp.charging ? "ja" : "nein", cp.power_w, cp.chargemode,
                  cp.connected_vehicle_name, cp.soc_percent);
         body += line;
