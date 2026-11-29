@@ -34,10 +34,13 @@ constexpr uint32_t kBrightnessSaveDebounceMs = 1500;
 // ever called — a real window to catch a crash-looping update, instead of this code
 // disarming that protection within the first couple of seconds regardless.
 constexpr uint32_t kMinUptimeBeforeMarkValidMs = 60000;
-// How recently LvglTask must have ticked for the UI task to count as "alive" — catches a
-// hung (not crashed) UI task, which a watchdog reset and MQTT connecting both say
-// nothing about. Several multiples of its own 5ms tick interval, not razor-thin, since
-// this is sampled on net_task's own loop cadence, not synchronized with the UI task's.
+// How long the UI task's heartbeat may go without actually advancing before it no longer
+// counts as "alive" — catches a hung (not crashed) UI task, which a watchdog reset and
+// MQTT connecting both say nothing about. This is about observed progress, not raw
+// recency: see last_ui_heartbeat_change_ms's own comment for why a task that ticked once
+// and then froze could otherwise still look "fresh" to a single point-in-time check.
+// Several multiples of LvglTask's own 5ms tick interval, not razor-thin, since this is
+// sampled on net_task's own loop cadence, not synchronized with the UI task's.
 constexpr uint32_t kUiHeartbeatFreshnessMs = 2000;
 
 // MQTT writes are fire-and-forget; the only failure detectable here is no broker connection.
@@ -103,25 +106,46 @@ void NetTask(void* /*param*/) {
 
     uint32_t last_ota_check_ms = 0;
     bool app_marked_valid = false;
+    // Tracks whether the UI task's heartbeat is actually ADVANCING, not just whether its
+    // last-seen value happens to be recent — see kUiHeartbeatFreshnessMs's own comment
+    // for why a single point-in-time "is it fresh" snapshot can't tell a live task from
+    // one that hung right after its last tick (this loop could easily sample within that
+    // same freshness window and see a falsely-reassuring "fresh" value). Updated every
+    // iteration below, independent of whether a mark-valid attempt happens this cycle, so
+    // by the time kMinUptimeBeforeMarkValidMs elapses there's already a real history of
+    // genuine progress (or the lack of it) to check, not a single first-ever sample.
+    uint32_t last_seen_ui_heartbeat_ms = 0;
+    uint32_t last_ui_heartbeat_change_ms = 0;
 
     for (;;) {
         const config::AppConfig& cfg = config::Store().Get();
-        uint32_t now = millis();
 
         openwb::mqtt::Loop();
+
+        // Sampled after the call above, not before: openwb::mqtt::Loop() can block for
+        // real time during a reconnect attempt, and using a `now` captured before that
+        // block to judge the UI heartbeat's freshness would be comparing it against a
+        // clock that's already stale by however long the block took.
+        uint32_t now = millis();
+
+        uint32_t ui_heartbeat = state::State().LastUiHeartbeatMillis();
+        if (ui_heartbeat != last_seen_ui_heartbeat_ms) {
+            last_seen_ui_heartbeat_ms = ui_heartbeat;
+            last_ui_heartbeat_change_ms = now;
+        }
 
         // The UI task can't call openwb::mqtt::IsConnected() directly (ESP-only).
         state::State().SetMqttConnected(openwb::mqtt::IsConnected());
 
         // Confirms the boot is healthy, cancelling the bootloader's pending rollback —
-        // gated on more than just "MQTT connected" (see kMinUptimeBeforeMarkValidMs and
-        // kUiHeartbeatFreshnessMs's own comments for why either alone, or both together
-        // right after boot, isn't enough): a minimum uptime, so a crash that takes
-        // longer than MQTT's ~2-second connect time still gets a real chance to fail
-        // before this runs, and a fresh UI-task heartbeat, so a hung (not necessarily
-        // crashed) renderer doesn't get silently counted as a healthy boot either.
+        // gated on more than just "MQTT connected" (see kMinUptimeBeforeMarkValidMs's own
+        // comment for why that alone isn't enough): a minimum uptime, so a crash that
+        // takes longer than MQTT's ~2-second connect time still gets a real chance to
+        // fail before this runs, and real, observed progress from the UI task's
+        // heartbeat (not just a recent-looking value), so a hung — not necessarily
+        // crashed — renderer doesn't get silently counted as a healthy boot either.
         if (!app_marked_valid && openwb::mqtt::IsConnected() && now >= kMinUptimeBeforeMarkValidMs &&
-            now - state::State().LastUiHeartbeatMillis() < kUiHeartbeatFreshnessMs) {
+            now - last_ui_heartbeat_change_ms < kUiHeartbeatFreshnessMs) {
             ota::MarkAppValidAfterSuccessfulBoot();
             app_marked_valid = true;
         }
