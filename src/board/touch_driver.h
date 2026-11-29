@@ -28,4 +28,14 @@ void EndTouchCalibration();
 // touch-controller coordinates — not display/rotation-adjusted.
 bool PollRawTouchPress(int32_t* out_x, int32_t* out_y);
 
+// True once SetTouchRotation() has run (it always runs before
+// ApplyCalibrationOrAutoScale(), at every call site) and found, via ReadGt911Diag(),
+// that this unit's actual GT911 sensing output already matches the panel — in which case
+// it cleared esp_lcd_touch_config_t::process_coordinates so esp32_smartdisplay's own
+// rescale never runs. gt911_auto_scale.cpp checks this before computing its own
+// compensating scale: with the rescale already disabled there's nothing left to
+// compensate for, and applying one anyway would just reintroduce the precision bug this
+// was built to fix.
+bool WasGt911RescaleDisabled();
+
 } // namespace board
