@@ -166,6 +166,12 @@ bool AppState::TryTakePendingBrightnessSave(uint32_t now_ms, uint32_t debounce_m
     return ready;
 }
 
+void AppState::CancelPendingBrightnessSave() {
+    LOCK(&lock_);
+    brightness_save_pending_ = false;
+    UNLOCK(&lock_);
+}
+
 void AppState::SetDiscoveredChargepoints(const openwb::DiscoveredChargepoint* list, uint8_t count) {
     if (count > kMaxDiscoveredChargepoints) count = kMaxDiscoveredChargepoints;
     LOCK(&lock_);

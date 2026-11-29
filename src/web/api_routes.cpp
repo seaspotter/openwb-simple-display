@@ -279,6 +279,11 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
         state::State().NoteTouch(millis());
         state::State().SetBacklightDimmed(false);
         board::SetBacklight(static_cast<uint8_t>(std::clamp<int>(body["brightness_pct"], 0, 100)));
+        // The Update() call above already persisted this synchronously — if an on-device
+        // slider touch from moments earlier is still sitting in its debounce window (see
+        // AppState::SetPendingBrightnessSave), it would otherwise land afterward and
+        // silently overwrite this with its own, older value.
+        state::State().CancelPendingBrightnessSave();
     }
     // Caller sends the response; CheckAuth() already did on failure.
     return true;
@@ -489,7 +494,7 @@ void HandleGetDebug(AsyncWebServerRequest* request) {
     // Every configured chargepoint gets an entry, not just the ones with data so far —
     // same as /api/status's own loop (WriteChargepointJson's own "valid" field is what
     // tells a reader apart "no data yet/lost" from "confirmed idle at 0 W").
-    for (uint8_t i = 0; i < cfg.chargepoint_count; ++i) {
+    for (uint8_t i = 0; i < cfg.chargepoint_count && i < config::AppConfig::kMaxChargepoints; ++i) {
         openwb::ChargepointStatus cp = state::State().GetChargepointStatus(i);
         // A slot with no data yet defaults to id == 0, which isn't a real openWB
         // chargepoint id — without this, a reader can't tell which configured chargepoint
@@ -610,7 +615,7 @@ void HandleGetDebugLog(AsyncWebServerRequest* request) {
     }
     // Every configured chargepoint gets an entry, even with no data yet/lost — otherwise
     // a reader can't tell "nothing wrong, just idle" apart from "this one's missing".
-    for (uint8_t i = 0; i < cfg.chargepoint_count; ++i) {
+    for (uint8_t i = 0; i < cfg.chargepoint_count && i < config::AppConfig::kMaxChargepoints; ++i) {
         openwb::ChargepointStatus cp = state::State().GetChargepointStatus(i);
         if (!cp.valid) {
             snprintf(line, sizeof(line), "  Ladepunkt %u: keine Daten empfangen\n", cfg.chargepoint_ids[i]);

@@ -433,10 +433,12 @@ OtaPartitionDiag GetOtaPartitionDiag() {
             // A descriptor header surviving doesn't mean the bootloader will actually
             // accept this slot — a previously-flashed image that failed verification or
             // got rolled back keeps its (still intact) descriptor but is marked
-            // INVALID/ABORTED, and would never actually be booted. Both checks have to
-            // pass for "bootable" to mean what it says.
+            // INVALID/ABORTED, and would never actually be booted. All three checks have
+            // to pass for "bootable" to mean what it says — failing closed (not "assume
+            // fine") if the state lookup itself didn't succeed, since an unreadable state
+            // is itself not something to call bootable.
             diag.other_image_valid =
-                magic_ok && (!have_state || (state != ESP_OTA_IMG_INVALID && state != ESP_OTA_IMG_ABORTED));
+                magic_ok && have_state && state != ESP_OTA_IMG_INVALID && state != ESP_OTA_IMG_ABORTED;
         }
     }
 

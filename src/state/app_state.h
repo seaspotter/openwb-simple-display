@@ -82,6 +82,11 @@ public:
     // the user's finger — and usually attention — has left the slider.
     void SetPendingBrightnessSave(uint8_t percent, uint32_t now_ms);
     bool TryTakePendingBrightnessSave(uint32_t now_ms, uint32_t debounce_ms, uint8_t* out_percent);
+    // Called wherever brightness is persisted by a path OTHER than this debounce (the web
+    // UI's /api/config writes it immediately, synchronously) — without this, an on-device
+    // slider touch from moments earlier could still be sitting in its debounce window and
+    // land after the web write, overwriting it in NVS with the older on-device value.
+    void CancelPendingBrightnessSave();
 
     static constexpr uint8_t kMaxDiscoveredChargepoints = 8;
 
