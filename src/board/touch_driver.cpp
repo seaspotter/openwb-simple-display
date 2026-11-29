@@ -153,7 +153,14 @@ void EnsureTouchEventHooked() {
             if (native_output_matches_panel) {
                 esp_lcd_touch_handle_t touch_handle =
                     static_cast<esp_lcd_touch_handle_t>(lv_indev_get_user_data(indev));
-                if (touch_handle != nullptr) {
+                // Only report a rescale as having been "disabled" if one was actually
+                // active to begin with — on a unit whose bogus resolution field never
+                // mismatched the panel in the first place, esp_touch_gt911.c never
+                // installed process_coordinates, so there's nothing here to remove and
+                // nothing about this unit's coordinate space has ever changed. Setting
+                // the flag anyway would make ApplyCalibrationOrAutoScale() wrongly
+                // distrust that unit's perfectly valid saved calibration.
+                if (touch_handle != nullptr && touch_handle->config.process_coordinates != nullptr) {
                     touch_handle->config.process_coordinates = nullptr;
                     g_gt911_rescale_disabled = true;
                 }

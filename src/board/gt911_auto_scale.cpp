@@ -45,17 +45,21 @@ Gt911AutoScale DetectGt911AutoScale() {
 }
 
 void ApplyCalibrationOrAutoScale(const config::AppConfig& cfg) {
-    // A saved manual calibration fitted (by the 2-point wizard) before this unit's
-    // process_coordinates rescale was disabled was fitted to that *old* coordinate
-    // space — applying its scale/offset now, when raw coordinates reach here unmodified
-    // instead, would mis-place or clamp touches to the panel edges rather than correct
-    // them. WasGt911RescaleDisabled() reflects this unit's actual, current state (set
-    // fresh every boot by SetTouchRotation(), which always runs before this), not
-    // whatever was true when the calibration was saved, so this correctly distrusts a
-    // stale fit and falls back to the (now-correct) auto-scale/identity check below —
-    // while a unit whose rescale was NOT disabled (nothing about its coordinate space
-    // changed) keeps trusting its still-valid saved calibration exactly as before.
-    if (cfg.touch_calibrated && !WasGt911RescaleDisabled()) {
+    // A saved manual calibration is only valid against the coordinate space it was
+    // actually fitted in: cfg.touch_calibrated_rescale_disabled records
+    // WasGt911RescaleDisabled()'s value at the moment the 2-point wizard saved it, and
+    // this compares that against the SAME check's value right now. A match means
+    // nothing has changed since — including the common, correct case of a calibration
+    // saved after this unit's rescale was already disabled, which must stay trusted on
+    // every later boot, not just the one it was saved on. A mismatch means the unit's
+    // coordinate space genuinely changed since (e.g. a firmware update that newly
+    // disabled a rescale this fit was captured against), so the stale fit is correctly
+    // distrusted in favor of the (now-correct) auto-scale/identity check below. A
+    // config predating this field (left at its default, false) is treated as "fitted
+    // against the rescaled space" — the regime every unit was actually in before this
+    // field started being recorded, whether or not rescaling was ever really active for
+    // it specifically.
+    if (cfg.touch_calibrated && cfg.touch_calibrated_rescale_disabled == WasGt911RescaleDisabled()) {
         ApplyTouchCalibration(cfg.touch_scale_x, cfg.touch_offset_x, cfg.touch_scale_y, cfg.touch_offset_y);
     } else {
         Gt911AutoScale auto_scale = DetectGt911AutoScale();
