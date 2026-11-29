@@ -30,8 +30,12 @@ public:
 
     // Replaces the in-memory config and persists it to NVS immediately. Both the cache
     // update and the NVS write happen under one continuous lock hold (see Lock()'s own
-    // comment on why this is correct, not just "safe enough").
-    void Save(const AppConfig& config);
+    // comment on why this is correct, not just "safe enough"). Returns whether the NVS
+    // write actually succeeded — the in-memory cache is updated either way (nothing
+    // safer to roll back to; see this function's own body), but a caller reporting
+    // "saved" to a user (e.g. api_routes.cpp's config/backlight-freq handlers) needs to
+    // know if that's actually true or if it'll be gone after the next reboot.
+    bool Save(const AppConfig& config);
 
     // Copies Get(), applies `mutator`, saves — for a single-field change. The whole
     // read-modify-write-save sequence happens under ONE lock acquisition (via the
@@ -41,14 +45,15 @@ public:
     // the same starting snapshot, and whichever Save() lands second would silently discard
     // the other task's change — not just a diagnostic nicety, a real way to lose a setting
     // (confirmed possible with the field-granular design: every Update() call rewrites the
-    // *entire* struct, not just its own field).
+    // *entire* struct, not just its own field). Returns Save()'s own result.
     template <typename Mutator>
-    void Update(Mutator mutator) {
+    bool Update(Mutator mutator) {
         Lock();
         AppConfig updated = Get();
         mutator(updated);
-        Save(updated);
+        bool saved = Save(updated);
         Unlock();
+        return saved;
     }
 
     void ResetToDefaults();

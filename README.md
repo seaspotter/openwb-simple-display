@@ -113,6 +113,37 @@ tools/        Font-/Icon-Asset-Erzeugung, Release-Paketierung
 docs/         GitHub-Pages-Seite: Startseite, Anleitung, Web-Installer, Release-Manifeste
 ```
 
+## Fehlerbehebung
+
+**Hintergrundbeleuchtung bleibt nach einem Update dunkel oder schwarz:** Die
+PWM-Taktfrequenz der Hintergrundbeleuchtung (`PWM_FREQ_BCKL`,
+`lib/esp32_smartdisplay/include/esp32_smartdisplay.h`) ist fest im Programm
+einkompiliert, aber nicht jede Einheit verträgt denselben Wert gleich gut — die
+Treiberschaltung mancher Geräte wird bei höheren Frequenzen zunehmend dunkler statt
+abrupt auszufallen. Zum Ausprobieren, ohne das Gerät neu flashen zu müssen, gibt es
+einen nicht in der normalen Weboberfläche angezeigten Endpunkt (gesperrt durch die
+Web-UI-PIN, falls eine gesetzt ist):
+
+```sh
+# Testet 5000 Hz live, nur bis zum nächsten Neustart:
+curl -X POST http://<gerät>/api/debug/backlight-freq \
+  -H "Content-Type: application/json" -d '{"hz": 5000}'
+
+# Speichert den Wert dauerhaft (wird bei jedem Start erneut angewendet):
+curl -X POST http://<gerät>/api/debug/backlight-freq \
+  -H "Content-Type: application/json" -d '{"hz": 5000, "save": true}'
+
+# Setzt einen gespeicherten Override zurück auf den einkompilierten Standard:
+curl -X POST http://<gerät>/api/debug/backlight-freq \
+  -H "Content-Type: application/json" -d '{"hz": 0, "save": true}'
+```
+
+Gültiger Bereich: 100–40000 Hz, oder 0 zum Zurücksetzen auf den einkompilierten
+Standard. Der aktuell gespeicherte Wert (0 = kein Override) steht im Diagnose-Log unter
+„PWM-Takt-Override" bzw. im JSON unter `backlight_pwm_hz_override`. Die Antwort enthält
+`saved: true` nur, wenn der Wert tatsächlich ins NVS geschrieben wurde — bei einem
+Schreibfehler bleibt er nur bis zum nächsten Neustart aktiv.
+
 ## Unterstützung
 
 Macht dir dieses Projekt die Arbeit leichter? Über einen Kaffee freue ich mich:

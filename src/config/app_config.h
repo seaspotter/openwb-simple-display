@@ -12,7 +12,11 @@ namespace config {
 // Load() reads the overlapping byte prefix regardless, so a field add/remove still
 // requires fields to only ever be appended at the end of this struct, never reordered
 // or resized, or older devices' saved bytes would land in the wrong field on upgrade.
-inline constexpr uint8_t kCurrentSchemaVersion = 8; // v8: added touch_calibrated
+// v9: added touch_calibrated_rescale_disabled and backlight_pwm_hz — informational only
+// for both (their defaults are correct for every pre-v9 stored config already, so no
+// Migrate() logic is needed for either), kept purely so a future field addition can tell
+// whether a stored config predates these two from the version number alone.
+inline constexpr uint8_t kCurrentSchemaVersion = 9;
 
 enum class DarkModeSchedule : uint8_t {
     kManual = 0,       // "Darstellung" dropdown is the only thing that sets dark_mode
@@ -111,6 +115,15 @@ struct AppConfig {
     // just checking the current value in isolation, is what actually tells a stale fit
     // apart from a still-valid one.
     bool touch_calibrated_rescale_disabled = false;
+
+    // Backlight PWM switching frequency (Hz) — not exposed in the normal settings UI.
+    // Support-only: a unit whose backlight driver can't handle the compiled-in default
+    // (see lib/esp32_smartdisplay/include/esp32_smartdisplay.h's PWM_FREQ_BCKL comment
+    // for why that default isn't safe for every unit) can be tried at other frequencies
+    // live, without a firmware reflash, via POST /api/debug/backlight-freq — see
+    // README.md's troubleshooting section. 0 means "use the compiled-in default",
+    // the common case; only ever non-zero once a user has actually saved an override.
+    uint32_t backlight_pwm_hz = 0;
 };
 
 } // namespace config
