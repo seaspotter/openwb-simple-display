@@ -541,6 +541,11 @@ document.getElementById("reset-wifi-btn").addEventListener("click", resetWifi);
 document.getElementById("calibrate-touch-btn").addEventListener("click", calibrateTouch);
 document.getElementById("set-pin-btn").addEventListener("click", setWebUiPin);
 document.getElementById("discover-broker-btn").addEventListener("click", discoverBroker);
+// A plain navigation (not fetch) so the browser's own download handling applies —
+// matches how /api/debug/log sets Content-Disposition: attachment.
+document.getElementById("download-debug-log-btn").addEventListener("click", () => {
+  window.location.href = "/api/debug/log";
+});
 initFieldToggles();
 initInfoButtons();
 

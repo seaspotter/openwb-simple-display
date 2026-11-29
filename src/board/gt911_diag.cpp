@@ -2,33 +2,12 @@
 
 #include <cstring>
 
-#include <Arduino.h>
-#include <driver/i2c.h>
 #include <esp_lcd_panel_io.h>
-#include <esp_touch_gt911.h>
 
-#include "board_pins.h"
+#include "gt911_i2c_io.h"
 
 namespace board {
 namespace {
-
-// Same pattern as gt911_auto_scale.cpp's OpenIo() — see that file for why this is safe
-// to open as a second, independent handle onto the already-installed I2C bus.
-esp_err_t OpenIo(esp_lcd_panel_io_handle_t* out_io) {
-    const esp_lcd_panel_io_i2c_config_t io_config = {
-        .dev_addr = GT911_IO_I2C_CONFIG_DEV_ADDR,
-        .control_phase_bytes = GT911_IO_I2C_CONFIG_CONTROL_PHASE_BYTES,
-        .dc_bit_offset = GT911_IO_I2C_CONFIG_DC_BIT_OFFSET,
-        .lcd_cmd_bits = GT911_IO_I2C_CONFIG_LCD_CMD_BITS,
-        .lcd_param_bits = GT911_IO_I2C_CONFIG_LCD_PARAM_BITS,
-        .flags =
-            {
-                .dc_low_on_data = GT911_IO_I2C_CONFIG_FLAGS_DC_LOW_ON_DATA,
-                .disable_control_phase = GT911_IO_I2C_CONFIG_FLAGS_DISABLE_CONTROL_PHASE,
-            },
-    };
-    return esp_lcd_new_panel_io_i2c(static_cast<esp_lcd_i2c_bus_handle_t>(GT911_I2C_HOST), &io_config, out_io);
-}
 
 uint16_t ReadU16Le(const uint8_t* buf) { return static_cast<uint16_t>(buf[0]) | (static_cast<uint16_t>(buf[1]) << 8); }
 
@@ -38,7 +17,7 @@ Gt911Diag ReadGt911Diag() {
     Gt911Diag result;
 
     esp_lcd_panel_io_handle_t io = nullptr;
-    if (OpenIo(&io) != ESP_OK || io == nullptr) return result;
+    if (OpenGt911Io(&io) != ESP_OK || io == nullptr) return result;
 
     // GT911_PRODUCT_ID_REG (0x8140): productId[4], fwId[2], resolution.x[2],
     // resolution.y[2], vendorId[1] — 11 bytes, per the official Goodix programming guide.

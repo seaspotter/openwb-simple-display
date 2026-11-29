@@ -100,6 +100,18 @@
         <p><small>PIN vergessen? Es gibt keinen Reset dafür außer einem erneuten Flashen mit
           aktivierter Option "Erase device".</small></p>
       </section>
+
+      <section class="panel">
+        <h2>Diagnose <button type="button" class="info-btn" data-target="info-diagnose"
+          aria-label="Erklärung anzeigen">i</button></h2>
+        <div class="info-box" id="info-diagnose" hidden>
+          <p>Lädt Gerätedaten (Firmware, Speicher, Touch-Kalibrierung) und die letzten
+            Log-Zeilen als Textdatei herunter — zum Anhängen an eine Fehlermeldung. Die
+            Log-Zeilen überleben einen Absturz oder Watchdog-Neustart, aber keinen
+            Stromausfall.</p>
+        </div>
+        <button class="secondary" id="download-debug-log-btn">Diagnose-Log herunterladen</button>
+      </section>
     </div>
 
     <div class="column">

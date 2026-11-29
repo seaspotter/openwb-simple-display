@@ -18,6 +18,7 @@
 #include "net/wifi_manager.h"
 #include "ota/ota_manager.h"
 #include "state/app_state.h"
+#include "util/debug_log_ring.h"
 #include "util/logging.h"
 
 namespace web {
@@ -406,6 +407,16 @@ void HandleGetDebug(AsyncWebServerRequest* request) {
     SendJson(request, doc);
 }
 
+// Plain text, not JSON — meant to be downloaded and pasted/attached to a bug report.
+void HandleGetDebugLog(AsyncWebServerRequest* request) {
+    if (!CheckAuth(request)) return;
+    char buf[4096];
+    util::ReadDebugLog(buf, sizeof(buf));
+    AsyncWebServerResponse* response = request->beginResponse(200, "text/plain", buf);
+    response->addHeader("Content-Disposition", "attachment; filename=\"openwb-display-debug-log.txt\"");
+    request->send(response);
+}
+
 void HandleOtaCheck(AsyncWebServerRequest* request) {
     if (!CheckAuth(request)) return;
     ota::UpdateCheckResult result = ota::CheckForUpdate(/*auto_triggered=*/false);
@@ -448,7 +459,11 @@ void RegisterApiRoutes(AsyncWebServer& server) {
     server.on("/api/chargepoints/discovered", HTTP_GET, HandleGetDiscoveredChargepoints);
     server.on("/api/config", HTTP_GET, HandleGetConfig);
     server.on("/api/info", HTTP_GET, HandleGetInfo);
-    server.on("/api/debug", HTTP_GET, HandleGetDebug);
+    // Exact, not the default "backward compatible" matcher (which also matches
+    // anything nested under it, e.g. /api/debug/log) — that was shadowing the more
+    // specific route below since this one's registered first.
+    server.on(AsyncURIMatcher::exact("/api/debug"), HTTP_GET, HandleGetDebug);
+    server.on("/api/debug/log", HTTP_GET, HandleGetDebugLog);
     server.on("/api/ota/check", HTTP_POST, HandleOtaCheck);
     server.on("/api/ota/start", HTTP_POST, HandleOtaStart);
     server.on("/api/ota/progress", HTTP_GET, HandleOtaProgress);
