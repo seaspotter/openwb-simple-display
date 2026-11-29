@@ -9,15 +9,17 @@
 
 // Use last PWM_CHANNEL for backlight
 #define PWM_CHANNEL_BCKL (SOC_LEDC_CHANNEL_NUM - 1)
-// Reverted to the upstream default (400Hz): raising this to 20kHz (hoping to reduce PWM
-// noise coupling into the capacitive touch sensor) bricked a real unit's display
-// entirely — backlight stayed black and the chip watchdog-reset intermittently, with
-// networking/MQTT/web server unaffected (confirmed via bisection: reverting this one
-// line, with everything else left at HEAD, restored the display on that unit). Most
-// likely this unit's backlight driver circuitry can't handle the higher switching
-// frequency. Whatever touch-sensitivity benefit 20kHz might have offered on other units
-// isn't worth that risk.
-#define PWM_FREQ_BCKL 400
+// Raising this to 20kHz (hoping to reduce PWM noise coupling into the capacitive touch
+// sensor) bricked a real unit's display entirely — backlight stayed black and the chip
+// watchdog-reset intermittently, with networking/MQTT/web server unaffected. Most
+// likely this unit's backlight driver circuitry can't keep up efficiency at higher
+// switching frequencies: live-tested on that same unit across a range, backlight
+// brightness degrades gradually rather than cutting off sharply — 400Hz-2kHz full
+// brightness, 3kHz visibly dimmer, 5kHz clearly dim, 20kHz fully black. Settled on 2kHz
+// (upstream default was 400Hz) for a comfortable margin below where degradation starts,
+// while still meaningfully higher than the original in case there's a real touch-noise
+// benefit that scales with frequency.
+#define PWM_FREQ_BCKL 2000
 #define PWM_BITS_BCKL 8
 #define PWM_MAX_BCKL ((1 << PWM_BITS_BCKL) - 1)
 
