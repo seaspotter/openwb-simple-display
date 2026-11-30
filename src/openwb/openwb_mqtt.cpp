@@ -344,7 +344,7 @@ bool HandleHierarchyChildMessage(const char* topic, const char* payload) {
 int SlotForChargepointId(uint8_t id) {
     const config::AppConfig& cfg = config::Store().Get();
     for (uint8_t i = 0; i < cfg.chargepoint_count && i < config::AppConfig::kMaxChargepoints; ++i) {
-        if (cfg.chargepoint_ids[i] == id) return i;
+        if (config::GetChargepointId(cfg, i) == id) return i;
     }
     return -1;
 }
@@ -515,12 +515,13 @@ void Subscribe() {
     for (uint8_t i = 0; i < g_extra_consumer_count; ++i) SubscribeExtraConsumer(g_extra_consumers[i].id);
 
     for (uint8_t i = 0; i < cfg.chargepoint_count && i < config::AppConfig::kMaxChargepoints; ++i) {
+        uint8_t id = config::GetChargepointId(cfg, i);
         char topic[48];
-        snprintf(topic, sizeof(topic), "openWB/simpleAPI/chargepoint/%u/#", cfg.chargepoint_ids[i]);
+        snprintf(topic, sizeof(topic), "openWB/simpleAPI/chargepoint/%u/#", id);
         g_mqtt.subscribe(topic);
-        snprintf(topic, sizeof(topic), "openWB/chargepoint/%u/set/log", cfg.chargepoint_ids[i]);
+        snprintf(topic, sizeof(topic), "openWB/chargepoint/%u/set/log", id);
         g_mqtt.subscribe(topic);
-        snprintf(topic, sizeof(topic), "openWB/chargepoint/%u/set/charge_template", cfg.chargepoint_ids[i]);
+        snprintf(topic, sizeof(topic), "openWB/chargepoint/%u/set/charge_template", id);
         g_mqtt.subscribe(topic);
     }
 }

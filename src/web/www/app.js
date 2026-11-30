@@ -139,7 +139,7 @@ function initInfoButtons() {
   });
 }
 
-const kMaxChargepoints = 4; // matches AppConfig::kMaxChargepoints
+const kMaxChargepoints = 6; // matches AppConfig::kMaxChargepoints
 
 // Keeps the checkbox list in sync with chargepoint_ids' *current* value rather than
 // overwriting it from scratch each poll — otherwise a box the user just (un)checked

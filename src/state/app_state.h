@@ -116,7 +116,7 @@ private:
     mutable PortMux lock_ = portMUX_INITIALIZER_UNLOCKED;
 #endif
 
-    static constexpr uint8_t kMaxChargepoints = 4; // matches AppConfig::kMaxChargepoints
+    static constexpr uint8_t kMaxChargepoints = 6; // matches AppConfig::kMaxChargepoints
     openwb::ChargepointStatus chargepoints_[kMaxChargepoints]{};
     openwb::GlobalStatus global_{};
     uint32_t last_touch_ms_ = 0;

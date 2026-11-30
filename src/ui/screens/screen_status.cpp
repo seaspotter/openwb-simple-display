@@ -250,7 +250,7 @@ void ShowNoChargepointDataHint() {
     char ids_buf[32] = "";
     for (uint8_t i = 0; i < cfg.chargepoint_count && i < config::AppConfig::kMaxChargepoints; ++i) {
         char one[8];
-        snprintf(one, sizeof(one), "%s%u", i == 0 ? "" : ", ", cfg.chargepoint_ids[i]);
+        snprintf(one, sizeof(one), "%s%u", i == 0 ? "" : ", ", config::GetChargepointId(cfg, i));
         strlcat(ids_buf, one, sizeof(ids_buf));
     }
 
@@ -380,7 +380,7 @@ void ShowStatusScreen(uint8_t chargepoint_count) {
         if (config::Store().Get().show_flow_chart) CreateGlobalPanel(screen);
 
         lv_obj_t* card = CreateChargepointCard(screen, /*chargepoint_id=*/
-                                                config::Store().Get().chargepoint_ids[0]);
+                                                config::GetChargepointId(config::Store().Get(), 0));
         lv_obj_set_width(card, lv_pct(100));
         lv_obj_set_flex_grow(card, 1);
         AttachDeviceActionsLongPress(card);
@@ -409,7 +409,7 @@ void ShowStatusScreen(uint8_t chargepoint_count) {
         const config::AppConfig& cfg = config::Store().Get();
         for (uint8_t i = 0; i < chargepoint_count && i < config::AppConfig::kMaxChargepoints; ++i) {
             lv_obj_t* tile = widgets::CreatePagerTile(pager, i);
-            g_chargepoint_cards.push_back(CreateChargepointCard(tile, cfg.chargepoint_ids[i]));
+            g_chargepoint_cards.push_back(CreateChargepointCard(tile, config::GetChargepointId(cfg, i)));
         }
         widgets::CreatePageDots(screen, pager);
     }
