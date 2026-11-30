@@ -16,6 +16,29 @@
     Version steht in der Weboberfläche.
   </p>
 
+  <section class="panel" id="v0-1-14">
+    <h2>0.1.14</h2>
+    <ul>
+      <li><strong>Fix:</strong> Bei mehreren gleichzeitig verbundenen Ladepunkten
+        zeigten Weboberfläche und Diagnose-Log teils falsche oder doppelte Namen an,
+        obwohl Status und Verbindung der Ladepunkte korrekt und unterschiedlich waren —
+        ein Fehler bei der internen JSON-Erzeugung wurde behoben.</li>
+      <li>Neu: Bis zu 6 statt bisher 4 Ladepunkte gleichzeitig konfigurierbar.</li>
+      <li>Härtung: Nach einem Firmware-Update wird die automatische Rückroll-Sperre erst
+        nach einer Mindestlaufzeit und nur bei tatsächlich laufender Anzeige aktiviert,
+        nicht mehr allein darauf, dass die MQTT-Verbindung steht — gibt einer fehlerhaften
+        Installation mehr Zeit, als solche erkannt und automatisch rückgängig gemacht zu
+        werden.</li>
+      <li>Für Diagnosezwecke: Das Diagnose-Log zeigt jetzt bei jedem Start auch den
+        Neustart-Grund (z. B. Software-Neustart, Absturz, Watchdog) — vorher stand das nur
+        für den gerade laufenden Start zur Verfügung, nicht für frühere Neustarts in
+        derselben Log-Historie.</li>
+      <li>Für Diagnosezwecke: Der Diagnose-Endpunkt listet jetzt auch einzeln erkannte
+        zusätzliche Zähler und Verbraucher auf, inklusive ihrer jeweiligen Leistung und ob
+        sie in den Hausverbrauch eingerechnet werden.</li>
+    </ul>
+  </section>
+
   <section class="panel" id="v0-1-13">
     <h2>0.1.13</h2>
     <ul>

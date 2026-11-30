@@ -23,6 +23,7 @@
 #include "state/app_state.h"
 #include "util/debug_log_ring.h"
 #include "util/logging.h"
+#include "util/reset_reason.h"
 
 namespace web {
 namespace {
@@ -462,27 +463,6 @@ void HandleGetInfo(AsyncWebServerRequest* request) {
     SendJson(request, doc);
 }
 
-const char* ResetReasonToString(esp_reset_reason_t reason) {
-    switch (reason) {
-    case ESP_RST_POWERON: return "poweron";
-    case ESP_RST_EXT: return "ext";
-    case ESP_RST_SW: return "sw";
-    case ESP_RST_PANIC: return "panic";
-    case ESP_RST_INT_WDT: return "int_wdt";
-    case ESP_RST_TASK_WDT: return "task_wdt";
-    case ESP_RST_WDT: return "wdt";
-    case ESP_RST_DEEPSLEEP: return "deepsleep";
-    case ESP_RST_BROWNOUT: return "brownout";
-    case ESP_RST_SDIO: return "sdio";
-    case ESP_RST_USB: return "usb";
-    case ESP_RST_JTAG: return "jtag";
-    case ESP_RST_EFUSE: return "efuse";
-    case ESP_RST_PWR_GLITCH: return "pwr_glitch";
-    case ESP_RST_CPU_LOCKUP: return "cpu_lockup";
-    default: return "unknown";
-    }
-}
-
 // Everything a user would otherwise have to read off serial/USB to report a hardware
 // issue (touch sensitivity, unexpected restarts) — meant to be pasted/attached to a bug
 // report, not used by the device itself.
@@ -490,7 +470,7 @@ void HandleGetDebug(AsyncWebServerRequest* request) {
     if (!CheckAuth(request)) return;
     JsonDocument doc;
     PopulateBasicInfo(doc);
-    doc["reset_reason"] = ResetReasonToString(esp_reset_reason());
+    doc["reset_reason"] = util::ResetReasonToString(esp_reset_reason());
     doc["min_free_heap"] = ESP.getMinFreeHeap();
     doc["largest_free_block"] = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     doc["idf_version"] = ESP.getSdkVersion();
@@ -647,7 +627,7 @@ void HandleGetDebugLog(AsyncWebServerRequest* request) {
              ESP.getSdkVersion(), ESP_ARDUINO_VERSION_STR);
     body += line;
     snprintf(line, sizeof(line), "Laufzeit %lus, Neustartgrund %s, Trennungen %u\n",
-             static_cast<unsigned long>(millis() / 1000), ResetReasonToString(esp_reset_reason()),
+             static_cast<unsigned long>(millis() / 1000), util::ResetReasonToString(esp_reset_reason()),
              static_cast<unsigned>(state::State().GetWifiDisconnectCount()));
     body += line;
     snprintf(line, sizeof(line), "WLAN %d dBm, Kanal %d\n", WiFi.RSSI(), WiFi.channel());
