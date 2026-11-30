@@ -6,9 +6,11 @@ using openwb::ChargepointStatus;
 using openwb::GlobalStatus;
 using openwb::mqtt::ExcludedFromHomeConsumption;
 using openwb::mqtt::HcFlag;
+using openwb::mqtt::kMaxHierarchyDepth;
 using openwb::mqtt::ParseChargepointField;
 using openwb::mqtt::ParseGlobalTopic;
 using openwb::mqtt::ParseHcFlag;
+using openwb::mqtt::ParseHierarchyChildPath;
 using openwb::mqtt::ParseLogPayload;
 
 void setUp() {}
@@ -135,6 +137,47 @@ void test_auto_flag_inherits_the_roots_effective_flag() {
     TEST_ASSERT_FALSE(ExcludedFromHomeConsumption(HcFlag::kAuto, HcFlag::kAuto)); // root's own auto -> home
 }
 
+// Direct child of the root — "2/id" — the only shape this project used to handle.
+void test_hierarchy_path_parses_a_direct_child() {
+    uint8_t path[kMaxHierarchyDepth];
+    uint8_t path_len = 0;
+    char field[16];
+    TEST_ASSERT_TRUE(ParseHierarchyChildPath("2/id", path, &path_len, field, sizeof(field)));
+    TEST_ASSERT_EQUAL_UINT8(1, path_len);
+    TEST_ASSERT_EQUAL_UINT8(2, path[0]);
+    TEST_ASSERT_EQUAL_STRING("id", field);
+}
+
+// A real-world case this project missed entirely before this fix: a consumer nested one
+// level below a sub-distribution counter.
+void test_hierarchy_path_parses_a_grandchild() {
+    uint8_t path[kMaxHierarchyDepth];
+    uint8_t path_len = 0;
+    char field[16];
+    TEST_ASSERT_TRUE(ParseHierarchyChildPath("2/children/1/type", path, &path_len, field, sizeof(field)));
+    TEST_ASSERT_EQUAL_UINT8(2, path_len);
+    TEST_ASSERT_EQUAL_UINT8(2, path[0]);
+    TEST_ASSERT_EQUAL_UINT8(1, path[1]);
+    TEST_ASSERT_EQUAL_STRING("type", field);
+}
+
+void test_hierarchy_path_deeper_than_the_cap_is_rejected() {
+    uint8_t path[kMaxHierarchyDepth];
+    uint8_t path_len = 0;
+    char field[16];
+    TEST_ASSERT_FALSE(
+        ParseHierarchyChildPath("1/children/1/children/1/children/1/children/1/id", path, &path_len, field,
+                                  sizeof(field)));
+}
+
+void test_hierarchy_path_malformed_input_is_rejected() {
+    uint8_t path[kMaxHierarchyDepth];
+    uint8_t path_len = 0;
+    char field[16];
+    TEST_ASSERT_FALSE(ParseHierarchyChildPath("not_a_number/id", path, &path_len, field, sizeof(field)));
+    TEST_ASSERT_FALSE(ParseHierarchyChildPath("2/wrong_keyword/1/id", path, &path_len, field, sizeof(field)));
+}
+
 int main(int /*argc*/, char** /*argv*/) {
     UNITY_BEGIN();
     RUN_TEST(test_power_field_parses_as_float);
@@ -154,5 +197,9 @@ int main(int /*argc*/, char** /*argv*/) {
     RUN_TEST(test_explicit_not_home_consumption_is_always_excluded);
     RUN_TEST(test_explicit_home_consumption_is_never_excluded);
     RUN_TEST(test_auto_flag_inherits_the_roots_effective_flag);
+    RUN_TEST(test_hierarchy_path_parses_a_direct_child);
+    RUN_TEST(test_hierarchy_path_parses_a_grandchild);
+    RUN_TEST(test_hierarchy_path_deeper_than_the_cap_is_rejected);
+    RUN_TEST(test_hierarchy_path_malformed_input_is_rejected);
     return UNITY_END();
 }

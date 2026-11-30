@@ -39,41 +39,58 @@ PubSubClient g_mqtt;
 
 // Auto-discovers any extra sub-counter ("Zähler") or consumer ("Verbraucher") beyond the
 // grid root (counter id 1) via openWB's own counter hierarchy topic, instead of requiring
-// the user to configure an id. Only direct children of the root are considered — on the
-// install this was built against, these appear there, not nested deeper; a child with
-// further children of its own (so that this project would need to subtract THEIR power
-// out too, the way openWB's own "local_power" does server-side) isn't handled — a known
-// gap, not attempted here given the added complexity of walking an arbitrarily deep tree
-// on-device for a case not seen in practice.
+// the user to configure an id. The hierarchy can nest arbitrarily deep server-side
+// (control/counter_all/counter_all.py recurses into every child counter's own children —
+// confirmed directly against that source, not guessed) — a real user's switchable
+// consumers turned out to be wired behind a sub-distribution counter, one level below the
+// root, which this project didn't see at all until this fix (it only ever subscribed to
+// direct-child topics). g_tree_nodes below tracks the whole discovered tree up to
+// kMaxHierarchyDepth, so EnsureExtra*Discovered() below fires at any depth, not just 1.
 //
-// Each discovered child's power is only ever added to Verbraucher/Zähler if its effective
+// A discovered extra counter that itself has children (a sub-distribution counter, not a
+// leaf meter) gets openWB's own "local_power" treatment too — SumTrackedChildrenPower
+// subtracts its direct children's power from its own raw `get/power` before classifying
+// it, mirroring control/counter_all/counter_all.py::_get_local_power_from_counter, so
+// nested power isn't counted once in the child and again in the parent. One residual gap:
+// a child that's a *discovered-but-not-configured* chargepoint has no power this project
+// ever learns (SubscribeChargepointName is the only topic fetched for one of those, by
+// design — see EnsureChargepointDiscovered), so it can't be subtracted; ExtraComponentDiag's
+// `local_power_uncertain` surfaces exactly that case instead of silently producing a wrong
+// number with no way to tell why.
+//
+// Each discovered node's power is only ever added to Verbraucher/Zähler if its effective
 // home-consumption flag resolves to NOT home consumption — confirmed by reading openWB's
 // own calculation (control/counter_all/counter_all.py::_calc_home_consumption_from_counter)
 // and its web frontend's independent re-derivation of the same thing
-// (web_themes/koala/source/src/stores/mqtt-store.ts::homeConsumptionAssignment): a child
-// flagged (explicitly, or via "auto" inheriting its parent's — here, the grid root's —
-// effective flag, the default) AS home consumption is already included inside
-// home_consumption_w by openWB itself, so adding it again here would double-count it.
+// (web_themes/koala/source/src/stores/mqtt-store.ts::homeConsumptionAssignment): a node
+// flagged (explicitly, or via "auto" inheriting its effective parent's flag, resolved all
+// the way up to the root — see ResolveEffectiveFlag) AS home consumption is already
+// included inside home_consumption_w by openWB itself, so adding it again here would
+// double-count it.
 constexpr char kHierarchyChildPrefix[] = "openWB/simpleAPI/counter/get/hierarchy/1/children/";
-constexpr uint8_t kMaxHierarchyChildren = 16;
-// No point going higher than kMaxHierarchyChildren itself: the hierarchy scan above
-// already can't see more than that many total direct children (counters + consumers +
-// chargepoints combined), so that's the real outer bound regardless of these two.
-// Previously 4 each — too tight for an install with several switchable consumers (a real
-// user reported theirs beyond that cap, silently dropped with no log line at all, since
-// FindOrAdd returned the same `false` for "array full" as for "already known").
-constexpr uint8_t kMaxExtraCounters = kMaxHierarchyChildren;
-constexpr uint8_t kMaxExtraConsumers = kMaxHierarchyChildren;
+// Every counter/consumer/chargepoint node openWB's hierarchy tree can report, at any
+// nesting depth (see ParseHierarchyChildPath/kMaxHierarchyDepth) — generous headroom over
+// what any real install has needed so far. Previously 16, flat, depth-1-only.
+constexpr uint8_t kMaxTreeNodes = 32;
+constexpr uint8_t kMaxExtraCounters = kMaxTreeNodes;
+constexpr uint8_t kMaxExtraConsumers = kMaxTreeNodes;
 constexpr uint8_t kRootCounterId = 1;
 
-struct HierarchyChildSlot {
+// One node anywhere in the counter/consumer/chargepoint hierarchy below the grid root,
+// keyed by its path of 1-based list positions rather than by openWB id — id and type
+// arrive as separate retained messages that can land in either order, so the path is the
+// only stable identity available before both have shown up.
+struct TreeNode {
+    uint8_t path[kMaxHierarchyDepth] = {0};
+    uint8_t path_len = 0;
     uint8_t id = 0;
     bool id_known = false;
     bool is_counter = false;
     bool is_consumer = false;    // ComponentType.CONSUMER.value == "consumer" in openWB
     bool is_chargepoint = false; // ComponentType.CHARGEPOINT.value == "cp" in openWB
 };
-HierarchyChildSlot g_hierarchy_children[kMaxHierarchyChildren];
+TreeNode g_tree_nodes[kMaxTreeNodes];
+uint8_t g_tree_node_count = 0;
 
 // The grid root's own flag — needed to resolve any child's "auto" value (see
 // ExcludedFromHomeConsumption in openwb_mqtt_topics.h).
@@ -89,6 +106,13 @@ struct ExtraComponent {
     float power = 0;
     bool power_valid = false; // false until its first get/power message arrives
     HcFlag flag = HcFlag::kAuto;
+    // Both derived from the hierarchy tree (g_tree_nodes), recomputed on every
+    // RecomputeExtraCounterTotal()/RecomputeExtraConsumerTotal() call rather than read
+    // live from the tree by GetExtraCounter()/GetExtraConsumer() — those are called from
+    // a different task than the one that owns the tree, and stashing the already-resolved
+    // result here avoids needing to lock the tree itself for a cross-task read.
+    bool excluded_from_home_consumption = false;
+    bool local_power_uncertain = false; // see SumTrackedChildrenPower's own comment
 };
 ExtraComponent g_extra_counters[kMaxExtraCounters];
 uint8_t g_extra_counter_count = 0;
@@ -135,6 +159,76 @@ void SubscribeExtraComponent(const char* component, const char* flag_field, uint
 
 void SubscribeExtraCounter(uint8_t id) { SubscribeExtraComponent("counter", "is_home_consumption_counter", id); }
 void SubscribeExtraConsumer(uint8_t id) { SubscribeExtraComponent("consumer", "is_home_consumption_consumer", id); }
+
+bool TreeNodePathEquals(const TreeNode& node, const uint8_t* path, uint8_t path_len) {
+    return node.path_len == path_len && memcmp(node.path, path, path_len) == 0;
+}
+
+TreeNode* FindTreeNodeByPath(const uint8_t* path, uint8_t path_len) {
+    for (uint8_t i = 0; i < g_tree_node_count; ++i) {
+        if (TreeNodePathEquals(g_tree_nodes[i], path, path_len)) return &g_tree_nodes[i];
+    }
+    return nullptr;
+}
+
+TreeNode* FindTreeNodeByIdAndType(uint8_t id, bool is_counter) {
+    for (uint8_t i = 0; i < g_tree_node_count; ++i) {
+        TreeNode& node = g_tree_nodes[i];
+        if (node.id_known && node.id == id && (is_counter ? node.is_counter : node.is_consumer)) return &node;
+    }
+    return nullptr;
+}
+
+// Finds the node at `path`, or creates it (default-constructed, just the path set) if
+// there's room. Returns nullptr — after logging — if the tree is already full; the one
+// case this project treats as a real, loggable problem rather than normal steady state,
+// same philosophy as kFull below.
+TreeNode* FindOrAddTreeNodeByPath(const uint8_t* path, uint8_t path_len) {
+    TreeNode* existing = FindTreeNodeByPath(path, path_len);
+    if (existing != nullptr) return existing;
+    if (g_tree_node_count >= kMaxTreeNodes) {
+        util::LogWarn(kTag, "hierarchy tree is full, dropping a newly-seen node");
+        return nullptr;
+    }
+    TreeNode& node = g_tree_nodes[g_tree_node_count++];
+    node = TreeNode{};
+    memcpy(node.path, path, path_len);
+    node.path_len = path_len;
+    return &node;
+}
+
+// A tracked extra counter's/consumer's own (possibly still-kAuto) flag, by id — used only
+// by ResolveEffectiveFlag's ancestor walk, which needs the untouched per-node value rather
+// than one of the two totals this file keeps. Returns kAuto for a chargepoint node (not
+// tracked in either array) or one whose config/is_home_consumption_* hasn't arrived yet.
+HcFlag OwnFlagForNode(const TreeNode& node) {
+    const ExtraComponent* items = node.is_counter ? g_extra_counters : g_extra_consumers;
+    uint8_t count = node.is_counter ? g_extra_counter_count : g_extra_consumer_count;
+    for (uint8_t i = 0; i < count; ++i) {
+        if (items[i].id == node.id) return items[i].flag;
+    }
+    return HcFlag::kAuto;
+}
+
+// Resolves whichever node sits at `path` into a final kHome/kNotHome verdict — never
+// kAuto — by walking the ancestor chain up to the grid root. Mirrors openWB's own
+// recursion (control/counter_all/counter_all.py::_get_is_home_consumption/
+// _get_is_home_consumption_consumer) instead of this project's previous shortcut of
+// always resolving "auto" straight against the root, which only happened to be correct
+// for depth-1 nodes (where the root IS the immediate parent).
+HcFlag ResolveEffectiveFlag(const uint8_t* path, uint8_t path_len) {
+    if (path_len == 0) {
+        // Conceptually the grid root itself: no parent to inherit from, so its own "auto"
+        // hardcodes to home consumption (openWB's starting value for the EVU root).
+        return g_root_flag == HcFlag::kNotHome ? HcFlag::kNotHome : HcFlag::kHome;
+    }
+    TreeNode* node = FindTreeNodeByPath(path, path_len);
+    // Not (yet) known — its id/type retained messages haven't both arrived. kAuto here
+    // just means "inherit the parent", so this doesn't bias the result either way.
+    HcFlag own = node == nullptr ? HcFlag::kAuto : OwnFlagForNode(*node);
+    HcFlag parent_effective = ResolveEffectiveFlag(path, path_len - 1);
+    return ExcludedFromHomeConsumption(own, parent_effective) ? HcFlag::kNotHome : HcFlag::kHome;
+}
 
 // Distinguishes "nothing to do, id already tracked" from "array is full" — the latter is a
 // real, loggable problem (silently dropping a discovered component), the former is the
@@ -230,11 +324,84 @@ bool HandleDiscoveredChargepointName(uint8_t id, const char* name) {
     return false;
 }
 
-void RecomputeExtraCounterTotal() {
-    float total = 0;
-    for (uint8_t i = 0; i < g_extra_counter_count; ++i) {
-        if (ExcludedFromHomeConsumption(g_extra_counters[i].flag, g_root_flag)) total += g_extra_counters[i].power;
+// Defined further down; forward-declared here so SumTrackedChildrenPower can look up a
+// nested chargepoint child's power from AppState (only available once it's configured).
+int SlotForChargepointId(uint8_t id);
+
+// Sums the power of every immediate child of `path` that this project already tracks,
+// converting a counter's raw `power` into openWB's own "local_power" (power minus the
+// portion already accounted for by its own direct children) before classifying it — see
+// kHierarchyChildPrefix's own comment. Only meaningful for counters: openWB never applies
+// this subtraction to a consumer's own power (control/counter_all/counter_all.py's
+// _get_local_power_from_counter is only ever called for counter-type nodes). A node with
+// no children sums to 0, leaving the caller's power untouched — safe to call unconditionally
+// rather than gating on "does this node have children" first. Sets *any_unknown when at
+// least one child's contribution couldn't be subtracted (a discovered-but-not-configured
+// chargepoint, or a child whose first get/power message hasn't arrived yet), so the caller
+// can surface that as a residual, now-visible uncertainty instead of a silently wrong
+// number.
+float SumTrackedChildrenPower(const uint8_t* path, uint8_t path_len, bool* any_unknown) {
+    float sum = 0;
+    *any_unknown = false;
+    for (uint8_t i = 0; i < g_tree_node_count; ++i) {
+        TreeNode& child = g_tree_nodes[i];
+        if (child.path_len != static_cast<uint8_t>(path_len + 1) || memcmp(child.path, path, path_len) != 0) {
+            continue;
+        }
+        if (child.is_counter || child.is_consumer) {
+            const ExtraComponent* items = child.is_counter ? g_extra_counters : g_extra_consumers;
+            uint8_t count = child.is_counter ? g_extra_counter_count : g_extra_consumer_count;
+            bool found = false;
+            for (uint8_t j = 0; j < count; ++j) {
+                if (items[j].id == child.id) {
+                    found = true;
+                    if (items[j].power_valid) sum += items[j].power;
+                    else *any_unknown = true;
+                    break;
+                }
+            }
+            if (!found) *any_unknown = true; // discovered in the tree, not yet in the array
+        } else if (child.is_chargepoint) {
+            int slot = SlotForChargepointId(child.id);
+            if (slot >= 0) {
+                openwb::ChargepointStatus cp = state::State().GetChargepointStatus(static_cast<uint8_t>(slot));
+                if (cp.valid) sum += cp.power_w;
+                else *any_unknown = true;
+            } else {
+                *any_unknown = true; // discovered but not one of the configured display slots
+            }
+        } else {
+            *any_unknown = true; // type not yet known — conservatively flag rather than assume 0
+        }
     }
+    return sum;
+}
+
+// Recomputes one extra-component array's derived `excluded_from_home_consumption`/
+// `local_power_uncertain` (via the hierarchy tree) and sums the local_power (see
+// SumTrackedChildrenPower) of whichever entries are excluded. `is_counter` picks which of
+// the two type flags identifies this array's nodes in the tree (FindTreeNodeByIdAndType).
+float RecomputeExtraComponentTotal(ExtraComponent* items, uint8_t count, bool is_counter) {
+    float total = 0;
+    for (uint8_t i = 0; i < count; ++i) {
+        TreeNode* node = FindTreeNodeByIdAndType(items[i].id, is_counter);
+        bool excluded = node != nullptr && ResolveEffectiveFlag(node->path, node->path_len) == HcFlag::kNotHome;
+        float power_for_total = items[i].power;
+        bool uncertain = false;
+        if (is_counter && node != nullptr) {
+            power_for_total -= SumTrackedChildrenPower(node->path, node->path_len, &uncertain);
+        }
+        LOCK(&g_extra_components_lock);
+        items[i].excluded_from_home_consumption = excluded;
+        items[i].local_power_uncertain = uncertain;
+        UNLOCK(&g_extra_components_lock);
+        if (excluded) total += power_for_total;
+    }
+    return total;
+}
+
+void RecomputeExtraCounterTotal() {
+    float total = RecomputeExtraComponentTotal(g_extra_counters, g_extra_counter_count, /*is_counter=*/true);
     openwb::GlobalStatus global = state::State().GetGlobalStatus();
     global.meter_power_w = total;
     global.valid = true;
@@ -243,10 +410,7 @@ void RecomputeExtraCounterTotal() {
 }
 
 void RecomputeExtraConsumerTotal() {
-    float total = 0;
-    for (uint8_t i = 0; i < g_extra_consumer_count; ++i) {
-        if (ExcludedFromHomeConsumption(g_extra_consumers[i].flag, g_root_flag)) total += g_extra_consumers[i].power;
-    }
+    float total = RecomputeExtraComponentTotal(g_extra_consumers, g_extra_consumer_count, /*is_counter=*/false);
     openwb::GlobalStatus global = state::State().GetGlobalStatus();
     global.consumer_power_w = total;
     global.valid = true;
@@ -259,8 +423,16 @@ void RecomputeExtraConsumerTotal() {
 // one of them (the common case for every other global message) — see
 // SubscribeExtraComponent for why `component`/`flag_field` are parameters rather than two
 // copies of this function.
+//
+// Both totals are always recomputed together, regardless of which array `items` changed —
+// deliberately not just the matching one. A counter's own flag change can flip the
+// resolved flag of descendant *consumers* nested under it (ResolveEffectiveFlag walks the
+// real ancestor chain now, not just the root), and a child's power change can shift an
+// ancestor counter's local_power (SumTrackedChildrenPower). Recomputing only the array the
+// message happened to belong to left exactly those two cases stale until some other,
+// unrelated update next touched the same array.
 bool HandleExtraComponentMessage(const char* component, const char* flag_field, ExtraComponent* items, uint8_t count,
-                                   void (*recompute)(), const char* topic, const char* payload) {
+                                   const char* topic, const char* payload) {
     for (uint8_t i = 0; i < count; ++i) {
         char expected[80];
         snprintf(expected, sizeof(expected), "openWB/simpleAPI/%s/%u/get/power", component, items[i].id);
@@ -269,7 +441,8 @@ bool HandleExtraComponentMessage(const char* component, const char* flag_field, 
             items[i].power = static_cast<float>(atof(payload));
             items[i].power_valid = true;
             UNLOCK(&g_extra_components_lock);
-            recompute();
+            RecomputeExtraCounterTotal();
+            RecomputeExtraConsumerTotal();
             return true;
         }
         snprintf(expected, sizeof(expected), "openWB/simpleAPI/%s/%u/config/%s", component, items[i].id, flag_field);
@@ -277,7 +450,8 @@ bool HandleExtraComponentMessage(const char* component, const char* flag_field, 
             LOCK(&g_extra_components_lock);
             items[i].flag = ParseHcFlag(payload);
             UNLOCK(&g_extra_components_lock);
-            recompute();
+            RecomputeExtraCounterTotal();
+            RecomputeExtraConsumerTotal();
             return true;
         }
     }
@@ -286,12 +460,12 @@ bool HandleExtraComponentMessage(const char* component, const char* flag_field, 
 
 bool HandleExtraCounterMessage(const char* topic, const char* payload) {
     return HandleExtraComponentMessage("counter", "is_home_consumption_counter", g_extra_counters,
-                                        g_extra_counter_count, RecomputeExtraCounterTotal, topic, payload);
+                                        g_extra_counter_count, topic, payload);
 }
 
 bool HandleExtraConsumerMessage(const char* topic, const char* payload) {
     return HandleExtraComponentMessage("consumer", "is_home_consumption_consumer", g_extra_consumers,
-                                        g_extra_consumer_count, RecomputeExtraConsumerTotal, topic, payload);
+                                        g_extra_consumer_count, topic, payload);
 }
 
 // The grid root's own flag affects every discovered child whose own flag is "auto" — a
@@ -309,34 +483,56 @@ bool HandleRootCounterFlag(const char* topic, const char* payload) {
     return true;
 }
 
-// Matches "openWB/simpleAPI/counter/get/hierarchy/1/children/<n>/id" or ".../<n>/type".
+// Matches "openWB/simpleAPI/counter/get/hierarchy/1/children/<n>/id" and ".../type" at any
+// nesting depth (see ParseHierarchyChildPath) — not just direct children of the root.
 // Returns false if `topic` isn't under that prefix at all.
 bool HandleHierarchyChildMessage(const char* topic, const char* payload) {
     size_t prefix_len = strlen(kHierarchyChildPrefix);
     if (strncmp(topic, kHierarchyChildPrefix, prefix_len) != 0) return false;
 
-    const char* rest = topic + prefix_len; // "<n>/id", "<n>/type", or deeper nesting
-    const char* slash = strchr(rest, '/');
-    if (slash == nullptr) return true;
-    uint8_t slot = static_cast<uint8_t>(atoi(rest));
-    if (slot == 0 || slot > kMaxHierarchyChildren) return true; // out of the small pool we track
-
-    HierarchyChildSlot& child = g_hierarchy_children[slot - 1];
-    const char* field = slash + 1;
-    if (strcmp(field, "id") == 0) {
-        child.id = static_cast<uint8_t>(atoi(payload));
-        child.id_known = true;
-    } else if (strcmp(field, "type") == 0) {
-        child.is_counter = (strcmp(payload, "counter") == 0);
-        child.is_consumer = (strcmp(payload, "consumer") == 0);
-        child.is_chargepoint = (strcmp(payload, "cp") == 0);
-    } else {
-        return true; // a deeper field, e.g. children/<n>/children/<m>/id — not tracked
+    uint8_t path[kMaxHierarchyDepth];
+    uint8_t path_len = 0;
+    char field[16];
+    if (!ParseHierarchyChildPath(topic + prefix_len, path, &path_len, field, sizeof(field))) {
+        // Deeper than kMaxHierarchyDepth, or a shape this project doesn't expect — logged
+        // rather than silently ignored, since swallowing it here is exactly how the old
+        // depth-1-only version of this function hid a real nesting case from every
+        // diagnostic (see kHierarchyChildPrefix's own comment).
+        util::LogWarn(kTag, "hierarchy topic deeper or stranger than expected, ignoring it");
+        return true;
     }
 
-    if (child.id_known && child.is_counter && child.id != 0) EnsureExtraCounterDiscovered(child.id);
-    if (child.id_known && child.is_consumer && child.id != 0) EnsureExtraConsumerDiscovered(child.id);
-    if (child.id_known && child.is_chargepoint && child.id != 0) EnsureChargepointDiscovered(child.id);
+    bool is_id_field = strcmp(field, "id") == 0;
+    bool is_type_field = !is_id_field && strcmp(field, "type") == 0;
+    if (!is_id_field && !is_type_field) {
+        // Some other leaf field this project doesn't track — checked before allocating a
+        // tree slot for it, so a stream of topics we'll never use anyway (anything openWB
+        // might one day add alongside id/type/children) can't exhaust the bounded pool
+        // ahead of the real id/type messages for nodes we actually care about.
+        return true;
+    }
+
+    TreeNode* node = FindOrAddTreeNodeByPath(path, path_len);
+    if (node == nullptr) return true; // tree full — already logged by FindOrAddTreeNodeByPath
+
+    if (is_id_field) {
+        node->id = static_cast<uint8_t>(atoi(payload));
+        node->id_known = true;
+    } else {
+        node->is_counter = (strcmp(payload, "counter") == 0);
+        node->is_consumer = (strcmp(payload, "consumer") == 0);
+        node->is_chargepoint = (strcmp(payload, "cp") == 0);
+    }
+
+    if (node->id_known && node->is_counter && node->id != 0) EnsureExtraCounterDiscovered(node->id);
+    if (node->id_known && node->is_consumer && node->id != 0) EnsureExtraConsumerDiscovered(node->id);
+    if (node->id_known && node->is_chargepoint && node->id != 0) EnsureChargepointDiscovered(node->id);
+    // A newly-learned id/type can change what an already-tracked sibling or descendant
+    // resolves to (ResolveEffectiveFlag) or how much local_power subtraction applies
+    // (SumTrackedChildrenPower) — recomputed unconditionally rather than trying to work out
+    // exactly which existing entries this particular message could have affected.
+    RecomputeExtraCounterTotal();
+    RecomputeExtraConsumerTotal();
     return true;
 }
 
@@ -506,8 +702,18 @@ void Subscribe() {
     snprintf(root_flag_topic, sizeof(root_flag_topic),
               "openWB/simpleAPI/counter/%u/config/is_home_consumption_counter", kRootCounterId);
     g_mqtt.subscribe(root_flag_topic);
-    g_mqtt.subscribe("openWB/simpleAPI/counter/get/hierarchy/1/children/+/id");
-    g_mqtt.subscribe("openWB/simpleAPI/counter/get/hierarchy/1/children/+/type");
+    // A single multi-level wildcard (instead of two single-level "+/id"/"+/type" ones) is
+    // what actually lets this project see nodes nested behind a sub-distribution counter —
+    // "+" only ever matches exactly one topic level, so the previous subscriptions could
+    // never have matched a grandchild's topic in the first place, with no error on either
+    // side (a subscription that matches nothing looks identical to a broker that's quiet).
+    // Checked and logged here specifically (unlike every other subscribe() call in this
+    // function) because a broker ACL permissive enough for the old, narrower "+/id"/"+/type"
+    // filters could still reject this broader one outright — the exact same "looks healthy,
+    // discovers nothing" failure mode this whole fix is trying to make diagnosable.
+    if (!g_mqtt.subscribe("openWB/simpleAPI/counter/get/hierarchy/1/children/#")) {
+        util::LogWarn(kTag, "hierarchy subscribe failed (broker ACL?) — nested counters/consumers won't be discovered");
+    }
     // Already-discovered extra counters/consumers (from a prior connection) need
     // re-subscribing explicitly on every fresh connect — a new MQTT session has no memory
     // of them, and they won't be rediscovered until/unless the hierarchy topic republishes.
@@ -661,7 +867,7 @@ ExtraComponentDiag GetExtraCounter(uint8_t index) {
     ExtraComponentDiag diag{};
     if (index < g_extra_counter_count) {
         const ExtraComponent& c = g_extra_counters[index];
-        diag = {c.id, c.power, c.power_valid, c.flag};
+        diag = {c.id, c.power, c.power_valid, c.flag, c.excluded_from_home_consumption, c.local_power_uncertain};
     }
     UNLOCK(&g_extra_components_lock);
     return diag;
@@ -679,7 +885,7 @@ ExtraComponentDiag GetExtraConsumer(uint8_t index) {
     ExtraComponentDiag diag{};
     if (index < g_extra_consumer_count) {
         const ExtraComponent& c = g_extra_consumers[index];
-        diag = {c.id, c.power, c.power_valid, c.flag};
+        diag = {c.id, c.power, c.power_valid, c.flag, c.excluded_from_home_consumption, c.local_power_uncertain};
     }
     UNLOCK(&g_extra_components_lock);
     return diag;
