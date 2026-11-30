@@ -582,10 +582,10 @@ void HandleGetDebug(AsyncWebServerRequest* request) {
         }
         obj["flag"] = flag_to_str(c.flag);
         obj["excluded_from_home_consumption"] = c.excluded_from_home_consumption;
-        // See ExtraComponentDiag's own comment: power_w likely double-counts this node's
-        // own children's contribution when true — a known, now-visible limitation rather
-        // than a silently wrong number.
-        obj["has_nested_children"] = c.has_nested_children;
+        // See ExtraComponentDiag's own comment: power_w may still be inflated by an
+        // unaccounted child's contribution when true — a known, now-visible limitation
+        // rather than a silently wrong number.
+        obj["local_power_uncertain"] = c.local_power_uncertain;
     };
     for (uint8_t i = 0; i < openwb::mqtt::GetExtraCounterCount(); ++i) {
         write_component("counter", openwb::mqtt::GetExtraCounter(i));
