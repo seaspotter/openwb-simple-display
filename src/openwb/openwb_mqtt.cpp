@@ -38,8 +38,8 @@ WiFiClientSecure g_secure_client;
 PubSubClient g_mqtt;
 
 // Auto-discovers any extra sub-counter ("Zähler") or consumer ("Verbraucher") beyond the
-// grid root (counter id 1) via openWB's own counter hierarchy topic, instead of requiring
-// the user to configure an id. The hierarchy can nest arbitrarily deep server-side
+// grid root via openWB's own counter hierarchy topic, instead of requiring the user to
+// configure an id. The hierarchy can nest arbitrarily deep server-side
 // (control/counter_all/counter_all.py recurses into every child counter's own children —
 // confirmed directly against that source, not guessed) — a real user's switchable
 // consumers turned out to be wired behind a sub-distribution counter, one level below the
@@ -68,13 +68,31 @@ PubSubClient g_mqtt;
 // included inside home_consumption_w by openWB itself, so adding it again here would
 // double-count it.
 constexpr char kHierarchyChildPrefix[] = "openWB/simpleAPI/counter/get/hierarchy/1/children/";
+// The hierarchy list's own first (and only) entry is the grid root itself — same positional
+// "1" as kHierarchyChildPrefix, just without "/children/" after it. This is the ONLY way to
+// learn the root counter's real openWB id: openWB assigns ids by configuration order, not by
+// role, so the grid/EVU root is not guaranteed to be id 1 (confirmed live against a real
+// install: control/counter_all/counter_all.py's own get_id_evu_counter() reads
+// hierarchy[0]['id'] for exactly this reason, rather than assuming a fixed value — an earlier
+// version of this file assumed 1, which silently read a different, unrelated component's
+// config on that install instead of the grid root's).
+constexpr char kHierarchyRootIdTopic[] = "openWB/simpleAPI/counter/get/hierarchy/1/id";
 // Every counter/consumer/chargepoint node openWB's hierarchy tree can report, at any
 // nesting depth (see ParseHierarchyChildPath/kMaxHierarchyDepth) — generous headroom over
 // what any real install has needed so far. Previously 16, flat, depth-1-only.
 constexpr uint8_t kMaxTreeNodes = 32;
 constexpr uint8_t kMaxExtraCounters = kMaxTreeNodes;
 constexpr uint8_t kMaxExtraConsumers = kMaxTreeNodes;
-constexpr uint8_t kRootCounterId = 1;
+
+// The grid root counter's real id, learned from kHierarchyRootIdTopic rather than assumed —
+// see that constant's comment. Unknown until the first retained id message arrives after
+// connect.
+uint8_t g_root_counter_id = 0;
+bool g_root_counter_id_known = false;
+// The root home-consumption-flag topic currently subscribed to, so a changed root id (in
+// practice: only ever going from unknown to known once per connection) unsubscribes the
+// stale topic instead of leaking a subscription. Empty when nothing's subscribed yet.
+char g_root_flag_topic[64] = "";
 
 // One node anywhere in the counter/consumer/chargepoint hierarchy below the grid root,
 // keyed by its path of 1-based list positions rather than by openWB id — id and type
@@ -468,13 +486,34 @@ bool HandleExtraConsumerMessage(const char* topic, const char* payload) {
                                         g_extra_consumer_count, topic, payload);
 }
 
+// Subscribes to `id`'s own home-consumption-flag topic, unsubscribing the previous one first
+// if `id` changed since the last call — the only path a changed root id can take, since
+// PubSubClient subscriptions are static strings, not values re-resolved per message.
+void EnsureRootCounterFlagSubscribed(uint8_t id) {
+    char topic[64];
+    snprintf(topic, sizeof(topic), "openWB/simpleAPI/counter/%u/config/is_home_consumption_counter", id);
+    if (strcmp(topic, g_root_flag_topic) == 0) return; // already subscribed to the right one
+    if (g_root_flag_topic[0] != '\0') g_mqtt.unsubscribe(g_root_flag_topic);
+    g_mqtt.subscribe(topic);
+    strlcpy(g_root_flag_topic, topic, sizeof(g_root_flag_topic));
+}
+
+// The grid root counter's real id (see kHierarchyRootIdTopic) — learned here instead of
+// assumed, then used to subscribe to that same counter's own home-consumption flag below.
+bool HandleHierarchyRootIdMessage(const char* topic, const char* payload) {
+    if (strcmp(topic, kHierarchyRootIdTopic) != 0) return false;
+    g_root_counter_id = static_cast<uint8_t>(atoi(payload));
+    g_root_counter_id_known = true;
+    EnsureRootCounterFlagSubscribed(g_root_counter_id);
+    return true;
+}
+
 // The grid root's own flag affects every discovered child whose own flag is "auto" — a
 // change here can flip which children count as excluded, so both totals get recomputed.
 bool HandleRootCounterFlag(const char* topic, const char* payload) {
-    char expected[64];
-    snprintf(expected, sizeof(expected), "openWB/simpleAPI/counter/%u/config/is_home_consumption_counter",
-              kRootCounterId);
-    if (strcmp(topic, expected) != 0) return false;
+    if (!g_root_counter_id_known || g_root_flag_topic[0] == '\0' || strcmp(topic, g_root_flag_topic) != 0) {
+        return false;
+    }
     LOCK(&g_extra_components_lock);
     g_root_flag = ParseHcFlag(payload);
     UNLOCK(&g_extra_components_lock);
@@ -647,6 +686,7 @@ void HandleChargeTemplateMessage(uint8_t id, const char* payload) {
 
 void HandleGlobalMessage(const char* topic, const char* payload) {
     if (HandleHierarchyChildMessage(topic, payload)) return;
+    if (HandleHierarchyRootIdMessage(topic, payload)) return;
     if (HandleRootCounterFlag(topic, payload)) return;
     if (HandleExtraCounterMessage(topic, payload)) return;
     if (HandleExtraConsumerMessage(topic, payload)) return;
@@ -698,10 +738,15 @@ void Subscribe() {
     g_mqtt.subscribe("openWB/bat/get/soc");
     g_mqtt.subscribe("openWB/simpleAPI/counter/get/power");
     g_mqtt.subscribe("openWB/simpleAPI/counter/set/home_consumption");
-    char root_flag_topic[64];
-    snprintf(root_flag_topic, sizeof(root_flag_topic),
-              "openWB/simpleAPI/counter/%u/config/is_home_consumption_counter", kRootCounterId);
-    g_mqtt.subscribe(root_flag_topic);
+    g_mqtt.subscribe(kHierarchyRootIdTopic);
+    // Already known from a prior connection on this boot — a new MQTT session has no memory
+    // of our old subscriptions, same reconnect handling as the extra counters/consumers
+    // below, so resubscribe unconditionally rather than through
+    // EnsureRootCounterFlagSubscribed's dedup check (which would wrongly skip this, since
+    // g_root_flag_topic already holds the right string from before the disconnect). If the
+    // root id isn't known yet, HandleHierarchyRootIdMessage subscribes it once the retained
+    // id message above arrives.
+    if (g_root_counter_id_known) g_mqtt.subscribe(g_root_flag_topic);
     // A single multi-level wildcard (instead of two single-level "+/id"/"+/type" ones) is
     // what actually lets this project see nodes nested behind a sub-distribution counter —
     // "+" only ever matches exactly one topic level, so the previous subscriptions could
