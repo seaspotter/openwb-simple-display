@@ -67,16 +67,28 @@ AppConfig ConfigStore::LoadFromNvs() {
     }
 #endif
 
+    // Captured before Migrate() overwrites loaded.schema_version below — needed to pick
+    // the right legacy cap just after it, which has to know what the blob actually was
+    // before migration, not what it's being migrated to.
+    uint8_t stored_schema_version = loaded.schema_version;
     if (loaded.schema_version != kCurrentSchemaVersion) {
         Migrate(loaded, loaded.schema_version);
     }
 
     // Defend against a corrupted/partially-written NVS blob that still happens to match
     // sizeof(AppConfig): clamp chargepoint_count so every consumer's fixed-size
-    // chargepoint_ids[kMaxChargepoints] loop stays in bounds.
-    if (loaded.chargepoint_count > AppConfig::kMaxChargepoints) {
+    // chargepoint_ids/chargepoint_ids_extra loop stays in bounds. A pre-v10 blob never had
+    // chargepoint_ids_extra on disk at all (schema v10 is what introduced it, raising the
+    // cap from 4 to 6 — see AppConfig::kMaxChargepoints' own comment), so its
+    // chargepoint_count byte could only ever have legitimately meant "up to 4" — a
+    // corrupted value of 5 or 6 there must still be clamped down to 4, not just to the
+    // current (now 6) cap, or a reader would treat chargepoint_ids_extra's untouched
+    // {0, 0} struct default as two genuinely-configured chargepoint id-0 slots.
+    uint8_t effective_max_chargepoints =
+        stored_schema_version < 10 ? 4 : AppConfig::kMaxChargepoints;
+    if (loaded.chargepoint_count > effective_max_chargepoints) {
         util::LogWarn(kTag, "stored chargepoint_count out of range, clamping");
-        loaded.chargepoint_count = AppConfig::kMaxChargepoints;
+        loaded.chargepoint_count = effective_max_chargepoints;
     }
 
     return loaded;
