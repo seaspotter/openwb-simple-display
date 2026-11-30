@@ -1,6 +1,7 @@
 #include "config_store.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 
 #include "config_defaults.h"
@@ -44,11 +45,18 @@ void ConfigStore::Unlock() {
 
 AppConfig ConfigStore::LoadFromNvs() {
     AppConfig loaded = DefaultConfig();
+    // Ground truth for how many real stored bytes `loaded` actually got below — unlike
+    // the blob's own schema_version byte, this can't itself be corrupted into claiming
+    // data is present that isn't: it's this function's own observation of what NVS
+    // actually returned, not something carried inside the blob. Defaults to "fully
+    // populated" for a fresh device (nothing stored at all, so `loaded` is already a
+    // complete, current-schema AppConfig) and for UNIT_TEST (NVS compiled out below).
+    size_t stored_size = sizeof(AppConfig);
 
 #ifndef UNIT_TEST
     Preferences prefs;
     if (prefs.begin(kNamespace, /*readOnly=*/true)) {
-        size_t stored_size = prefs.getBytesLength(kBlobKey);
+        stored_size = prefs.getBytesLength(kBlobKey);
         if (stored_size > 0) {
             // AppConfig schema changes are append-only (new fields added at the end —
             // see kCurrentSchemaVersion's comment in app_config.h); reading only the
@@ -62,30 +70,34 @@ AppConfig ConfigStore::LoadFromNvs() {
             if (stored_size != sizeof(AppConfig)) {
                 util::LogWarn(kTag, "stored config size differs from current schema, migrated by prefix");
             }
+        } else {
+            stored_size = sizeof(AppConfig); // nothing stored — loaded is already a
+                                              // complete, fresh DefaultConfig()
         }
         prefs.end();
     }
 #endif
 
-    // Captured before Migrate() overwrites loaded.schema_version below — needed to pick
-    // the right legacy cap just after it, which has to know what the blob actually was
-    // before migration, not what it's being migrated to.
-    uint8_t stored_schema_version = loaded.schema_version;
     if (loaded.schema_version != kCurrentSchemaVersion) {
         Migrate(loaded, loaded.schema_version);
     }
 
     // Defend against a corrupted/partially-written NVS blob that still happens to match
     // sizeof(AppConfig): clamp chargepoint_count so every consumer's fixed-size
-    // chargepoint_ids/chargepoint_ids_extra loop stays in bounds. A pre-v10 blob never had
-    // chargepoint_ids_extra on disk at all (schema v10 is what introduced it, raising the
-    // cap from 4 to 6 — see AppConfig::kMaxChargepoints' own comment), so its
-    // chargepoint_count byte could only ever have legitimately meant "up to 4" — a
-    // corrupted value of 5 or 6 there must still be clamped down to 4, not just to the
-    // current (now 6) cap, or a reader would treat chargepoint_ids_extra's untouched
-    // {0, 0} struct default as two genuinely-configured chargepoint id-0 slots.
+    // chargepoint_ids/chargepoint_ids_extra loop stays in bounds. Deliberately checked
+    // against stored_size (what this function itself observed coming back from NVS), not
+    // loaded.schema_version — the schema_version byte lives inside the very blob that
+    // might be corrupted, so trusting it here would just move the same hole one field
+    // over (a corrupted schema_version that happens to read as >= 10 would wrongly imply
+    // chargepoint_ids_extra is real stored data when stored_size says it never arrived).
+    // chargepoint_ids_extra is this struct's last field (see app_config.h), so this is
+    // exactly "did NVS actually give us real bytes for it" — a stored_size that doesn't
+    // reach that far could only ever have legitimately meant "up to 4" (schema v10 is
+    // what introduced it — see AppConfig::kMaxChargepoints' own comment).
+    constexpr size_t kChargepointIdsExtraEnd =
+        offsetof(AppConfig, chargepoint_ids_extra) + sizeof(AppConfig::chargepoint_ids_extra);
     uint8_t effective_max_chargepoints =
-        stored_schema_version < 10 ? 4 : AppConfig::kMaxChargepoints;
+        stored_size >= kChargepointIdsExtraEnd ? AppConfig::kMaxChargepoints : 4;
     if (loaded.chargepoint_count > effective_max_chargepoints) {
         util::LogWarn(kTag, "stored chargepoint_count out of range, clamping");
         loaded.chargepoint_count = effective_max_chargepoints;
