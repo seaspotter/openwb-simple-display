@@ -16,6 +16,25 @@
     Version steht in der Weboberfläche.
   </p>
 
+  <section class="panel" id="v0-1-15">
+    <h2>0.1.15</h2>
+    <ul>
+      <li><strong>Fix:</strong> Zähler und Verbraucher, die in openWB nicht direkt am
+        Hauptzähler, sondern hinter einem Unterzähler (z. B. einem separaten Zwischenzähler
+        für mehrere Verbraucher) hängen, wurden bisher gar nicht erkannt und fehlten
+        dadurch komplett in Diagnose und Berechnung — sie werden jetzt auf beliebiger
+        Hierarchietiefe erkannt.</li>
+      <li><strong>Fix:</strong> Ein Unterzähler mit eigenen Kindern zählte deren Leistung
+        bisher doppelt mit (einmal über sich selbst, einmal über die erkannten Kinder) —
+        die eigene Leistung des Unterzählers wird jetzt um die seiner bekannten Kinder
+        bereinigt, wie openWB es auch selbst berechnet.</li>
+      <li>Für Diagnosezwecke: Der Diagnose-Endpunkt zeigt jetzt zusätzlich die
+        Hausverbrauchs-Einstufung des Hauptzählers sowie, ob bei einem erkannten Zähler
+        noch ein Kind mit unbekannter Leistung offen ist (z. B. ein erkannter, aber nicht
+        konfigurierter Ladepunkt).</li>
+    </ul>
+  </section>
+
   <section class="panel" id="v0-1-14">
     <h2>0.1.14</h2>
     <ul>
