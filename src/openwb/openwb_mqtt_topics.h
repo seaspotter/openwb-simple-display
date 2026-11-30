@@ -135,7 +135,10 @@ inline bool ParseGlobalTopic(const char* topic, const char* payload, GlobalStatu
 // (control/counter_all/counter_all.py::_calc_home_consumption_from_counter) ever saw —
 // invisible to this device's diagnostics or totals, with no error on either side (a
 // subscription that matches nothing looks identical to a broker that's just quiet).
-constexpr uint8_t kMaxHierarchyDepth = 4;
+// Previously 4 — still comfortably deeper than any real install seen so far (deepest
+// confirmed live: 2), raised anyway since a path array slot costs one byte and the whole
+// point of this constant is to not be the thing that silently drops a node again.
+constexpr uint8_t kMaxHierarchyDepth = 8;
 
 // Parses the part of a hierarchy topic after ".../children/" — e.g. "2/id" (a direct
 // child) or "2/children/1/type" (a grandchild) — into the 1-based index at each nesting

@@ -1,5 +1,7 @@
 #include <unity.h>
 
+#include <cstring>
+
 #include "openwb/openwb_mqtt_topics.h"
 
 using openwb::ChargepointStatus;
@@ -165,9 +167,13 @@ void test_hierarchy_path_deeper_than_the_cap_is_rejected() {
     uint8_t path[kMaxHierarchyDepth];
     uint8_t path_len = 0;
     char field[16];
-    TEST_ASSERT_FALSE(
-        ParseHierarchyChildPath("1/children/1/children/1/children/1/children/1/id", path, &path_len, field,
-                                  sizeof(field)));
+    // Built relative to kMaxHierarchyDepth, one level deeper than the cap, rather than a
+    // hardcoded depth — otherwise raising the cap later quietly turns this into a test of
+    // something shallower than the cap instead of the "just past it" case it's meant to be.
+    char topic[256] = "1";
+    for (uint8_t i = 0; i < kMaxHierarchyDepth; ++i) strcat(topic, "/children/1");
+    strcat(topic, "/id");
+    TEST_ASSERT_FALSE(ParseHierarchyChildPath(topic, path, &path_len, field, sizeof(field)));
 }
 
 void test_hierarchy_path_malformed_input_is_rejected() {

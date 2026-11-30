@@ -78,9 +78,12 @@ constexpr char kHierarchyChildPrefix[] = "openWB/simpleAPI/counter/get/hierarchy
 // config on that install instead of the grid root's).
 constexpr char kHierarchyRootIdTopic[] = "openWB/simpleAPI/counter/get/hierarchy/1/id";
 // Every counter/consumer/chargepoint node openWB's hierarchy tree can report, at any
-// nesting depth (see ParseHierarchyChildPath/kMaxHierarchyDepth) — generous headroom over
-// what any real install has needed so far. Previously 16, flat, depth-1-only.
-constexpr uint8_t kMaxTreeNodes = 32;
+// nesting depth (see ParseHierarchyChildPath/kMaxHierarchyDepth). Previously 16 (flat,
+// depth-1-only), then 32 — which a real install's full hierarchy (5 chargepoints, 4
+// inverters, 1 battery, 2 counters, 27 consumers = 39 nodes, confirmed live) already
+// exceeded: FindOrAddTreeNodeByPath silently drops whatever doesn't fit once full, so that
+// install was *already* losing nodes to this cap, not just hypothetically close to it.
+constexpr uint8_t kMaxTreeNodes = 64;
 constexpr uint8_t kMaxExtraCounters = kMaxTreeNodes;
 constexpr uint8_t kMaxExtraConsumers = kMaxTreeNodes;
 
