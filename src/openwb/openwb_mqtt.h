@@ -34,6 +34,13 @@ struct ExtraComponentDiag {
     float power_w = 0;
     bool power_valid = false; // false until this component's first get/power message arrives
     HcFlag flag = HcFlag::kAuto;
+    bool excluded_from_home_consumption = false;
+    // True if this node itself has children in openWB's hierarchy (a sub-distribution
+    // counter, not a leaf meter) — when true, power_w likely double-counts those
+    // children's contribution, since this project doesn't yet subtract them out the way
+    // openWB's own "local_power" does server-side. See openwb_mqtt.cpp's
+    // kHierarchyChildPrefix comment.
+    bool has_nested_children = false;
 };
 
 uint8_t GetExtraCounterCount();
