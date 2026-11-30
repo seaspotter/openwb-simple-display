@@ -50,8 +50,14 @@ PubSubClient g_mqtt;
 // home_consumption_w by openWB itself, so adding it again here would double-count it.
 constexpr char kHierarchyChildPrefix[] = "openWB/simpleAPI/counter/get/hierarchy/1/children/";
 constexpr uint8_t kMaxHierarchyChildren = 16;
-constexpr uint8_t kMaxExtraCounters = 4;
-constexpr uint8_t kMaxExtraConsumers = 4;
+// No point going higher than kMaxHierarchyChildren itself: the hierarchy scan above
+// already can't see more than that many total direct children (counters + consumers +
+// chargepoints combined), so that's the real outer bound regardless of these two.
+// Previously 4 each — too tight for an install with several switchable consumers (a real
+// user reported theirs beyond that cap, silently dropped with no log line at all, since
+// FindOrAdd returned the same `false` for "array full" as for "already known").
+constexpr uint8_t kMaxExtraCounters = kMaxHierarchyChildren;
+constexpr uint8_t kMaxExtraConsumers = kMaxHierarchyChildren;
 constexpr uint8_t kRootCounterId = 1;
 
 struct HierarchyChildSlot {
@@ -115,28 +121,39 @@ void SubscribeExtraComponent(const char* component, const char* flag_field, uint
 void SubscribeExtraCounter(uint8_t id) { SubscribeExtraComponent("counter", "is_home_consumption_counter", id); }
 void SubscribeExtraConsumer(uint8_t id) { SubscribeExtraComponent("consumer", "is_home_consumption_consumer", id); }
 
+// Distinguishes "nothing to do, id already tracked" from "array is full" — the latter is a
+// real, loggable problem (silently dropping a discovered component), the former is the
+// normal steady state once everything's been discovered. A plain bool previously collapsed
+// both into the same `false`, so an overflow produced no log line at all.
+enum class FindOrAddResult { kAdded, kAlreadyKnown, kFull };
+
 // Scans `items[0..*count)` for an existing `id`; if it's new and there's room, appends a
-// default-constructed slot with that `id` set, increments `*count`, and returns true. Bails
-// out (false) if `id` is already known or the array is full. This is the one "find-or-add,
-// bounded" shape behind every Ensure*Discovered function below (extra counters, extra
-// consumers, chargepoints) — each only differs in what runs once something new is actually
-// added, which stays in the caller rather than being copy-pasted here three times.
+// default-constructed slot with that `id` set and increments `*count`. This is the one
+// "find-or-add, bounded" shape behind every Ensure*Discovered function below (extra
+// counters, extra consumers, chargepoints) — each only differs in what runs once something
+// new is actually added, which stays in the caller rather than being copy-pasted here
+// three times.
 template <typename T, uint8_t N>
-bool FindOrAdd(T (&items)[N], uint8_t* count, uint8_t id) {
+FindOrAddResult FindOrAdd(T (&items)[N], uint8_t* count, uint8_t id) {
     for (uint8_t i = 0; i < *count; ++i) {
-        if (items[i].id == id) return false;
+        if (items[i].id == id) return FindOrAddResult::kAlreadyKnown;
     }
-    if (*count >= N) return false;
+    if (*count >= N) return FindOrAddResult::kFull;
     items[*count] = T{};
     items[*count].id = id;
     ++*count;
-    return true;
+    return FindOrAddResult::kAdded;
 }
 
 // Adds `id` to the discovered set and subscribes to its power + home-consumption-flag
 // topics, unless already known.
 void EnsureExtraCounterDiscovered(uint8_t id) {
-    if (!FindOrAdd(g_extra_counters, &g_extra_counter_count, id)) return;
+    FindOrAddResult result = FindOrAdd(g_extra_counters, &g_extra_counter_count, id);
+    if (result == FindOrAddResult::kAlreadyKnown) return;
+    if (result == FindOrAddResult::kFull) {
+        util::LogWarn(kTag, "extra counter discovered but the tracking array is full, dropping it");
+        return;
+    }
     SubscribeExtraCounter(id);
     util::LogInfo(kTag, "discovered an extra counter via the hierarchy topic");
 }
@@ -144,7 +161,12 @@ void EnsureExtraCounterDiscovered(uint8_t id) {
 // Adds `id` to the discovered set and subscribes to its power + home-consumption-flag
 // topics, unless already known.
 void EnsureExtraConsumerDiscovered(uint8_t id) {
-    if (!FindOrAdd(g_extra_consumers, &g_extra_consumer_count, id)) return;
+    FindOrAddResult result = FindOrAdd(g_extra_consumers, &g_extra_consumer_count, id);
+    if (result == FindOrAddResult::kAlreadyKnown) return;
+    if (result == FindOrAddResult::kFull) {
+        util::LogWarn(kTag, "extra consumer discovered but the tracking array is full, dropping it");
+        return;
+    }
     SubscribeExtraConsumer(id);
     util::LogInfo(kTag, "discovered an extra consumer via the hierarchy topic");
 }
@@ -164,7 +186,12 @@ void SubscribeChargepointName(uint8_t id) {
 // config/name — subscribing again here is a harmless duplicate. For a discovered-but-
 // not-configured one, this is the only topic fetched for it, keeping discovery cheap.
 void EnsureChargepointDiscovered(uint8_t id) {
-    if (!FindOrAdd(g_discovered_chargepoints, &g_discovered_chargepoint_count, id)) return;
+    FindOrAddResult result = FindOrAdd(g_discovered_chargepoints, &g_discovered_chargepoint_count, id);
+    if (result == FindOrAddResult::kAlreadyKnown) return;
+    if (result == FindOrAddResult::kFull) {
+        util::LogWarn(kTag, "discovered chargepoint but the tracking array is full, dropping it");
+        return;
+    }
     SubscribeChargepointName(id);
     PublishDiscoveredChargepoints();
     util::LogInfo(kTag, "discovered a chargepoint via the hierarchy topic");
