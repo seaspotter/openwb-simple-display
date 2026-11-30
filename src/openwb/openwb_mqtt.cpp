@@ -595,5 +595,21 @@ void SetMaxPriceEcoCt(uint8_t chargepoint_id, float price_ct) {
     Publish(chargepoint_id, "max_price_eco", value);
 }
 
+uint8_t GetExtraCounterCount() { return g_extra_counter_count; }
+
+ExtraComponentDiag GetExtraCounter(uint8_t index) {
+    if (index >= g_extra_counter_count) return {};
+    return {g_extra_counters[index].id, g_extra_counters[index].power, g_extra_counters[index].flag};
+}
+
+uint8_t GetExtraConsumerCount() { return g_extra_consumer_count; }
+
+ExtraComponentDiag GetExtraConsumer(uint8_t index) {
+    if (index >= g_extra_consumer_count) return {};
+    return {g_extra_consumers[index].id, g_extra_consumers[index].power, g_extra_consumers[index].flag};
+}
+
+HcFlag GetRootHomeConsumptionFlag() { return g_root_flag; }
+
 } // namespace mqtt
 } // namespace openwb

@@ -7,6 +7,7 @@
 #include <cstdint>
 
 #include "openwb_models.h"
+#include "openwb_mqtt_topics.h" // HcFlag
 
 namespace openwb {
 namespace mqtt {
@@ -19,6 +20,25 @@ void Loop();
 
 // True once connected. Writes are otherwise fire-and-forget with no per-command ack.
 bool IsConnected();
+
+// One discovered extra counter ("Zähler") or consumer ("Verbraucher") beyond the grid
+// root, for diagnostics only (see /api/debug's home_consumption_components) — mirrors
+// openwb_mqtt.cpp's own internal ExtraComponent. `flag` resolves against
+// GetRootHomeConsumptionFlag() via ExcludedFromHomeConsumption (openwb_mqtt_topics.h) to
+// determine whether this component's power is folded into home_consumption_w or broken
+// out into consumer_power_w.
+struct ExtraComponentDiag {
+    uint8_t id = 0;
+    float power_w = 0;
+    HcFlag flag = HcFlag::kAuto;
+};
+
+uint8_t GetExtraCounterCount();
+ExtraComponentDiag GetExtraCounter(uint8_t index); // index must be < GetExtraCounterCount()
+uint8_t GetExtraConsumerCount();
+ExtraComponentDiag GetExtraConsumer(uint8_t index); // index must be < GetExtraConsumerCount()
+// The grid root's own home-consumption flag — resolves any child's "auto" flag.
+HcFlag GetRootHomeConsumptionFlag();
 
 void SetChargemode(uint8_t chargepoint_id, ChargeMode mode);
 void SetChargecurrent(uint8_t chargepoint_id, float amps);

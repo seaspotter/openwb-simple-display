@@ -18,6 +18,7 @@
 #include "config/config_store.h"
 #include "net/broker_discovery.h"
 #include "net/wifi_manager.h"
+#include "openwb/openwb_mqtt.h"
 #include "ota/ota_manager.h"
 #include "state/app_state.h"
 #include "util/debug_log_ring.h"
@@ -105,17 +106,23 @@ void SendJson(AsyncWebServerRequest* request, JsonDocument& doc) {
 }
 
 void WriteChargepointJson(JsonObject obj, const openwb::ChargepointStatus& cp) {
+    // The char[]-typed fields below are cast to const char* on purpose: ArduinoJson picks
+    // a different StringAdapter for a named char[N] array than for a const char*, and the
+    // array overload stores a non-owning "linked" pointer instead of copying. Both call
+    // sites of this function pass a ChargepointStatus temporary/loop-local that doesn't
+    // outlive the eventual serializeJson() — without the cast, the JSON ends up holding
+    // dangling pointers, which surfaced as wrong/duplicated chargepoint names.
     obj["id"] = cp.id;
-    obj["name"] = cp.name;
+    obj["name"] = static_cast<const char*>(cp.name);
     obj["valid"] = cp.valid;
     obj["power_w"] = cp.power_w;
     obj["plugged"] = cp.plugged;
     obj["charging"] = cp.charging;
-    obj["state_str"] = cp.state_str;
-    obj["fault_str"] = cp.fault_str;
-    obj["chargemode"] = cp.chargemode;
+    obj["state_str"] = static_cast<const char*>(cp.state_str);
+    obj["fault_str"] = static_cast<const char*>(cp.fault_str);
+    obj["chargemode"] = static_cast<const char*>(cp.chargemode);
     obj["soc_percent"] = cp.soc_percent;
-    obj["connected_vehicle_name"] = cp.connected_vehicle_name;
+    obj["connected_vehicle_name"] = static_cast<const char*>(cp.connected_vehicle_name);
     obj["phases_in_use"] = cp.phases_in_use;
     obj["evse_current_a"] = cp.evse_current_a;
     obj["energy_charged_wh"] = cp.energy_charged_wh;
@@ -325,7 +332,10 @@ void HandleMqttDiscoverProgress(AsyncWebServerRequest* request) {
     for (uint8_t i = 0; i < count; ++i) {
         net::DiscoveredBroker broker = net::GetDiscoveredBroker(i);
         JsonObject obj = found.add<JsonObject>();
-        obj["host"] = broker.host;
+        // Cast needed for the same reason as WriteChargepointJson's own comment: `broker`
+        // is loop-local and gone before this function's final SendJson() runs, so the
+        // char[]-array overload's non-owning "linked" pointer would otherwise dangle.
+        obj["host"] = static_cast<const char*>(broker.host);
         obj["port"] = broker.port;
     }
     SendJson(request, doc);
@@ -558,6 +568,37 @@ void HandleGetDebug(AsyncWebServerRequest* request) {
         doc["consumer_power_w"] = global.consumer_power_w;
         doc["home_consumption_w"] = global.home_consumption_w;
         doc["meter_power_w"] = global.meter_power_w;
+    }
+    // Every counter/consumer openWB reports beyond the grid root, and whether each one's
+    // power is actually folded into home_consumption_w above or broken out into
+    // consumer_power_w instead — added after a user report of consumer_power_w looking
+    // wrong, to make that distinction checkable without the user's raw MQTT traffic.
+    openwb::mqtt::HcFlag root_flag = openwb::mqtt::GetRootHomeConsumptionFlag();
+    JsonArray components = doc["home_consumption_components"].to<JsonArray>();
+    auto flag_to_str = [](openwb::mqtt::HcFlag f) {
+        switch (f) {
+            case openwb::mqtt::HcFlag::kHome: return "home";
+            case openwb::mqtt::HcFlag::kNotHome: return "not_home";
+            default: return "auto";
+        }
+    };
+    for (uint8_t i = 0; i < openwb::mqtt::GetExtraCounterCount(); ++i) {
+        openwb::mqtt::ExtraComponentDiag c = openwb::mqtt::GetExtraCounter(i);
+        JsonObject obj = components.add<JsonObject>();
+        obj["type"] = "counter";
+        obj["id"] = c.id;
+        obj["power_w"] = c.power_w;
+        obj["flag"] = flag_to_str(c.flag);
+        obj["excluded_from_home_consumption"] = openwb::mqtt::ExcludedFromHomeConsumption(c.flag, root_flag);
+    }
+    for (uint8_t i = 0; i < openwb::mqtt::GetExtraConsumerCount(); ++i) {
+        openwb::mqtt::ExtraComponentDiag c = openwb::mqtt::GetExtraConsumer(i);
+        JsonObject obj = components.add<JsonObject>();
+        obj["type"] = "consumer";
+        obj["id"] = c.id;
+        obj["power_w"] = c.power_w;
+        obj["flag"] = flag_to_str(c.flag);
+        obj["excluded_from_home_consumption"] = openwb::mqtt::ExcludedFromHomeConsumption(c.flag, root_flag);
     }
     JsonArray chargepoints = doc["chargepoints"].to<JsonArray>();
     // Every configured chargepoint gets an entry, not just the ones with data so far —
