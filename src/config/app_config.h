@@ -16,7 +16,15 @@ namespace config {
 // for both (their defaults are correct for every pre-v9 stored config already, so no
 // Migrate() logic is needed for either), kept purely so a future field addition can tell
 // whether a stored config predates these two from the version number alone.
-inline constexpr uint8_t kCurrentSchemaVersion = 9;
+// v10: added chargepoint_ids_extra (raised the effective chargepoint cap from 4 to 6) —
+// also informational only/no Migrate() needed: a pre-v10 blob simply lands on this new
+// field's struct default ({0, 0}, meaning "unused"), which is exactly correct since a
+// pre-v10 device never had more than 4 configured anyway. chargepoint_ids itself keeps
+// its original size/position — see GetChargepointId/SetChargepointId's own comment for
+// why this was appended as a second array instead of just growing chargepoint_ids[4] in
+// place (that would have silently corrupted every already-deployed device's saved config
+// on its next OTA).
+inline constexpr uint8_t kCurrentSchemaVersion = 10;
 
 enum class DarkModeSchedule : uint8_t {
     kManual = 0,       // "Darstellung" dropdown is the only thing that sets dark_mode
@@ -41,8 +49,14 @@ struct AppConfig {
     // No recovery if forgotten short of reflashing with "Erase device".
     char web_ui_pin[17] = "";
 
-    static constexpr uint8_t kMaxChargepoints = 4;
-    uint8_t chargepoint_ids[kMaxChargepoints] = {1, 0, 0, 0};
+    // kMaxChargepoints is the logical cap (6); chargepoint_ids itself stays sized/
+    // positioned exactly as it always was (a field resize here, unlike an append, would
+    // misalign every field after it when an already-deployed device's saved config is
+    // read back in — see config_store.cpp's LoadFromNvs comment). The extra 2 slots live
+    // in chargepoint_ids_extra, appended at the very end of this struct — go through
+    // GetChargepointId/SetChargepointId below rather than indexing either array directly.
+    static constexpr uint8_t kMaxChargepoints = 6;
+    uint8_t chargepoint_ids[4] = {1, 0, 0, 0};
     uint8_t chargepoint_count = 1;
 
     uint8_t brightness_pct = 80;
@@ -124,6 +138,27 @@ struct AppConfig {
     // README.md's troubleshooting section. 0 means "use the compiled-in default",
     // the common case; only ever non-zero once a user has actually saved an override.
     uint32_t backlight_pwm_hz = 0;
+
+    // The chargepoint_ids[4]-beyond slots (indices 4-5) — see kMaxChargepoints' own
+    // comment for why this is a second array instead of chargepoint_ids simply being
+    // made bigger. Appended at the very end of the struct, matching this file's own
+    // append-only convention (kCurrentSchemaVersion's comment).
+    uint8_t chargepoint_ids_extra[kMaxChargepoints - 4] = {0, 0};
 };
+
+// chargepoint_ids/chargepoint_ids_extra together hold up to kMaxChargepoints ids, split
+// across the two fields purely for migration safety (see kMaxChargepoints' own comment);
+// every caller should go through these rather than indexing either array directly, so
+// that split stays an implementation detail. `index` must be < kMaxChargepoints.
+inline uint8_t GetChargepointId(const AppConfig& c, uint8_t index) {
+    return index < 4 ? c.chargepoint_ids[index] : c.chargepoint_ids_extra[index - 4];
+}
+inline void SetChargepointId(AppConfig& c, uint8_t index, uint8_t id) {
+    if (index < 4) {
+        c.chargepoint_ids[index] = id;
+    } else {
+        c.chargepoint_ids_extra[index - 4] = id;
+    }
+}
 
 } // namespace config

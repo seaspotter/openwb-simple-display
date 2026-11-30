@@ -186,7 +186,7 @@ void HandleGetConfig(AsyncWebServerRequest* request) {
     doc["chargepoint_count"] = cfg.chargepoint_count;
     JsonArray ids = doc["chargepoint_ids"].to<JsonArray>();
     for (uint8_t i = 0; i < cfg.chargepoint_count && i < config::AppConfig::kMaxChargepoints; ++i)
-        ids.add(cfg.chargepoint_ids[i]);
+        ids.add(config::GetChargepointId(cfg, i));
     doc["brightness_pct"] = cfg.brightness_pct;
     doc["screen_timeout_s"] = cfg.screen_timeout_s;
     doc["rotation"] = cfg.rotation;
@@ -265,7 +265,7 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
         if (body["chargepoint_ids"].is<JsonArray>()) {
             JsonArray ids = body["chargepoint_ids"];
             uint8_t count = std::min<size_t>(ids.size(), config::AppConfig::kMaxChargepoints);
-            for (uint8_t i = 0; i < count; ++i) c.chargepoint_ids[i] = ids[i];
+            for (uint8_t i = 0; i < count; ++i) config::SetChargepointId(c, i, ids[i]);
             c.chargepoint_count = count;
         }
     });
@@ -613,7 +613,7 @@ void HandleGetDebug(AsyncWebServerRequest* request) {
         // A slot with no data yet defaults to id == 0, which isn't a real openWB
         // chargepoint id — without this, a reader can't tell which configured chargepoint
         // is the missing one.
-        if (!cp.valid) cp.id = cfg.chargepoint_ids[i];
+        if (!cp.valid) cp.id = config::GetChargepointId(cfg, i);
         JsonObject obj = chargepoints.add<JsonObject>();
         WriteChargepointJson(obj, cp); // includes state_str/fault_str — see its own fields
         if (cp.valid) obj["age_s"] = (millis() - cp.last_update_ms) / 1000;
@@ -742,7 +742,7 @@ void HandleGetDebugLog(AsyncWebServerRequest* request) {
     for (uint8_t i = 0; i < cfg.chargepoint_count && i < config::AppConfig::kMaxChargepoints; ++i) {
         openwb::ChargepointStatus cp = state::State().GetChargepointStatus(i);
         if (!cp.valid) {
-            snprintf(line, sizeof(line), "  Ladepunkt %u: keine Daten empfangen\n", cfg.chargepoint_ids[i]);
+            snprintf(line, sizeof(line), "  Ladepunkt %u: keine Daten empfangen\n", config::GetChargepointId(cfg, i));
             body += line;
             continue;
         }
