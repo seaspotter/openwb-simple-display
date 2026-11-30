@@ -569,10 +569,12 @@ void HandleGetDebug(AsyncWebServerRequest* request) {
         doc["home_consumption_w"] = global.home_consumption_w;
         doc["meter_power_w"] = global.meter_power_w;
     }
-    // Every counter/consumer openWB reports beyond the grid root, and whether each one's
-    // power is actually folded into home_consumption_w above or broken out into
-    // consumer_power_w instead — added after a user report of consumer_power_w looking
-    // wrong, to make that distinction checkable without the user's raw MQTT traffic.
+    // Every counter/consumer openWB reports beyond the grid root, and whether each one is
+    // excluded from home_consumption_w above — if excluded, a counter is folded into
+    // meter_power_w and a consumer into consumer_power_w instead (see
+    // ExtraComponentDiag's own comment) — added after a user report of consumer_power_w
+    // looking wrong, to make that distinction checkable without the user's raw MQTT
+    // traffic.
     openwb::mqtt::HcFlag root_flag = openwb::mqtt::GetRootHomeConsumptionFlag();
     JsonArray components = doc["home_consumption_components"].to<JsonArray>();
     auto flag_to_str = [](openwb::mqtt::HcFlag f) {
@@ -582,23 +584,25 @@ void HandleGetDebug(AsyncWebServerRequest* request) {
             default: return "auto";
         }
     };
-    for (uint8_t i = 0; i < openwb::mqtt::GetExtraCounterCount(); ++i) {
-        openwb::mqtt::ExtraComponentDiag c = openwb::mqtt::GetExtraCounter(i);
+    // null, not 0, until the component's first get/power message arrives — otherwise a
+    // genuinely-unread value would be indistinguishable from a confirmed 0 W reading.
+    auto write_component = [&](const char* type, const openwb::mqtt::ExtraComponentDiag& c) {
         JsonObject obj = components.add<JsonObject>();
-        obj["type"] = "counter";
+        obj["type"] = type;
         obj["id"] = c.id;
-        obj["power_w"] = c.power_w;
+        if (c.power_valid) {
+            obj["power_w"] = c.power_w;
+        } else {
+            obj["power_w"] = nullptr;
+        }
         obj["flag"] = flag_to_str(c.flag);
         obj["excluded_from_home_consumption"] = openwb::mqtt::ExcludedFromHomeConsumption(c.flag, root_flag);
+    };
+    for (uint8_t i = 0; i < openwb::mqtt::GetExtraCounterCount(); ++i) {
+        write_component("counter", openwb::mqtt::GetExtraCounter(i));
     }
     for (uint8_t i = 0; i < openwb::mqtt::GetExtraConsumerCount(); ++i) {
-        openwb::mqtt::ExtraComponentDiag c = openwb::mqtt::GetExtraConsumer(i);
-        JsonObject obj = components.add<JsonObject>();
-        obj["type"] = "consumer";
-        obj["id"] = c.id;
-        obj["power_w"] = c.power_w;
-        obj["flag"] = flag_to_str(c.flag);
-        obj["excluded_from_home_consumption"] = openwb::mqtt::ExcludedFromHomeConsumption(c.flag, root_flag);
+        write_component("consumer", openwb::mqtt::GetExtraConsumer(i));
     }
     JsonArray chargepoints = doc["chargepoints"].to<JsonArray>();
     // Every configured chargepoint gets an entry, not just the ones with data so far —

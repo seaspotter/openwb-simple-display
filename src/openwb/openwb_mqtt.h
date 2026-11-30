@@ -25,11 +25,14 @@ bool IsConnected();
 // root, for diagnostics only (see /api/debug's home_consumption_components) — mirrors
 // openwb_mqtt.cpp's own internal ExtraComponent. `flag` resolves against
 // GetRootHomeConsumptionFlag() via ExcludedFromHomeConsumption (openwb_mqtt_topics.h) to
-// determine whether this component's power is folded into home_consumption_w or broken
-// out into consumer_power_w.
+// determine whether this component is excluded from home_consumption_w — if so, a counter
+// is folded into meter_power_w and a consumer into consumer_power_w instead (the two
+// types feed different totals, see RecomputeExtraCounterTotal/RecomputeExtraConsumerTotal
+// in openwb_mqtt.cpp).
 struct ExtraComponentDiag {
     uint8_t id = 0;
     float power_w = 0;
+    bool power_valid = false; // false until this component's first get/power message arrives
     HcFlag flag = HcFlag::kAuto;
 };
 

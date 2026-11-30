@@ -12,6 +12,12 @@
 #include "state/app_state.h"
 #include "util/logging.h"
 
+// This file is ESP-only (PubSubClient/WiFi above aren't available on the native/UNIT_TEST
+// builds), so unlike state/app_state.cpp's own LOCK/UNLOCK this needs no host-side no-op
+// fallback.
+#define LOCK(x) portENTER_CRITICAL(x)
+#define UNLOCK(x) portEXIT_CRITICAL(x)
+
 namespace openwb {
 namespace mqtt {
 namespace {
@@ -81,6 +87,7 @@ HcFlag g_root_flag = HcFlag::kAuto;
 struct ExtraComponent {
     uint8_t id = 0;
     float power = 0;
+    bool power_valid = false; // false until its first get/power message arrives
     HcFlag flag = HcFlag::kAuto;
 };
 ExtraComponent g_extra_counters[kMaxExtraCounters];
@@ -88,6 +95,14 @@ uint8_t g_extra_counter_count = 0;
 
 ExtraComponent g_extra_consumers[kMaxExtraConsumers];
 uint8_t g_extra_consumer_count = 0;
+
+// Guards g_extra_counters/g_extra_counter_count/g_extra_consumers/g_extra_consumer_count/
+// g_root_flag: written only from the net task (via Loop()'s message handlers below), but
+// read from GetExtraCounter()/GetExtraConsumer()/GetRootHomeConsumptionFlag() — called
+// from a web request handler, a different task. Without this, /api/debug could read a
+// half-updated entry (e.g. a power value from before a concurrent flag change recomputed
+// the totals that go with it).
+portMUX_TYPE g_extra_components_lock = portMUX_INITIALIZER_UNLOCKED;
 
 // Every chargepoint id openWB actually reports via the hierarchy topic, independent of
 // which ones are configured — feeds the web UI's pick-list (see api_routes.cpp), so a
@@ -148,7 +163,9 @@ FindOrAddResult FindOrAdd(T (&items)[N], uint8_t* count, uint8_t id) {
 // Adds `id` to the discovered set and subscribes to its power + home-consumption-flag
 // topics, unless already known.
 void EnsureExtraCounterDiscovered(uint8_t id) {
+    LOCK(&g_extra_components_lock);
     FindOrAddResult result = FindOrAdd(g_extra_counters, &g_extra_counter_count, id);
+    UNLOCK(&g_extra_components_lock);
     if (result == FindOrAddResult::kAlreadyKnown) return;
     if (result == FindOrAddResult::kFull) {
         util::LogWarn(kTag, "extra counter discovered but the tracking array is full, dropping it");
@@ -161,7 +178,9 @@ void EnsureExtraCounterDiscovered(uint8_t id) {
 // Adds `id` to the discovered set and subscribes to its power + home-consumption-flag
 // topics, unless already known.
 void EnsureExtraConsumerDiscovered(uint8_t id) {
+    LOCK(&g_extra_components_lock);
     FindOrAddResult result = FindOrAdd(g_extra_consumers, &g_extra_consumer_count, id);
+    UNLOCK(&g_extra_components_lock);
     if (result == FindOrAddResult::kAlreadyKnown) return;
     if (result == FindOrAddResult::kFull) {
         util::LogWarn(kTag, "extra consumer discovered but the tracking array is full, dropping it");
@@ -246,13 +265,18 @@ bool HandleExtraComponentMessage(const char* component, const char* flag_field, 
         char expected[80];
         snprintf(expected, sizeof(expected), "openWB/simpleAPI/%s/%u/get/power", component, items[i].id);
         if (strcmp(topic, expected) == 0) {
+            LOCK(&g_extra_components_lock);
             items[i].power = static_cast<float>(atof(payload));
+            items[i].power_valid = true;
+            UNLOCK(&g_extra_components_lock);
             recompute();
             return true;
         }
         snprintf(expected, sizeof(expected), "openWB/simpleAPI/%s/%u/config/%s", component, items[i].id, flag_field);
         if (strcmp(topic, expected) == 0) {
+            LOCK(&g_extra_components_lock);
             items[i].flag = ParseHcFlag(payload);
+            UNLOCK(&g_extra_components_lock);
             recompute();
             return true;
         }
@@ -277,7 +301,9 @@ bool HandleRootCounterFlag(const char* topic, const char* payload) {
     snprintf(expected, sizeof(expected), "openWB/simpleAPI/counter/%u/config/is_home_consumption_counter",
               kRootCounterId);
     if (strcmp(topic, expected) != 0) return false;
+    LOCK(&g_extra_components_lock);
     g_root_flag = ParseHcFlag(payload);
+    UNLOCK(&g_extra_components_lock);
     RecomputeExtraCounterTotal();
     RecomputeExtraConsumerTotal();
     return true;
@@ -622,21 +648,48 @@ void SetMaxPriceEcoCt(uint8_t chargepoint_id, float price_ct) {
     Publish(chargepoint_id, "max_price_eco", value);
 }
 
-uint8_t GetExtraCounterCount() { return g_extra_counter_count; }
+uint8_t GetExtraCounterCount() {
+    LOCK(&g_extra_components_lock);
+    uint8_t count = g_extra_counter_count;
+    UNLOCK(&g_extra_components_lock);
+    return count;
+}
 
 ExtraComponentDiag GetExtraCounter(uint8_t index) {
-    if (index >= g_extra_counter_count) return {};
-    return {g_extra_counters[index].id, g_extra_counters[index].power, g_extra_counters[index].flag};
+    LOCK(&g_extra_components_lock);
+    ExtraComponentDiag diag{};
+    if (index < g_extra_counter_count) {
+        const ExtraComponent& c = g_extra_counters[index];
+        diag = {c.id, c.power, c.power_valid, c.flag};
+    }
+    UNLOCK(&g_extra_components_lock);
+    return diag;
 }
 
-uint8_t GetExtraConsumerCount() { return g_extra_consumer_count; }
+uint8_t GetExtraConsumerCount() {
+    LOCK(&g_extra_components_lock);
+    uint8_t count = g_extra_consumer_count;
+    UNLOCK(&g_extra_components_lock);
+    return count;
+}
 
 ExtraComponentDiag GetExtraConsumer(uint8_t index) {
-    if (index >= g_extra_consumer_count) return {};
-    return {g_extra_consumers[index].id, g_extra_consumers[index].power, g_extra_consumers[index].flag};
+    LOCK(&g_extra_components_lock);
+    ExtraComponentDiag diag{};
+    if (index < g_extra_consumer_count) {
+        const ExtraComponent& c = g_extra_consumers[index];
+        diag = {c.id, c.power, c.power_valid, c.flag};
+    }
+    UNLOCK(&g_extra_components_lock);
+    return diag;
 }
 
-HcFlag GetRootHomeConsumptionFlag() { return g_root_flag; }
+HcFlag GetRootHomeConsumptionFlag() {
+    LOCK(&g_extra_components_lock);
+    HcFlag flag = g_root_flag;
+    UNLOCK(&g_extra_components_lock);
+    return flag;
+}
 
 } // namespace mqtt
 } // namespace openwb
