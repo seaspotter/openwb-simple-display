@@ -261,7 +261,14 @@ void Init() {
     screens::ShowBootScreen();
 
     // Core 1 for UI; net_task runs on core 0 so network work never stalls rendering.
-    xTaskCreatePinnedToCore(LvglTask, "lvgl", 8192, nullptr, 2, &g_task_handle, 1);
+    // 8192 (the original size) turned out too small on real hardware: confirmed live via a
+    // "Stack canary watchpoint triggered (lvgl)" panic, with a backtrace showing 9 levels of
+    // nested lv_refr.c widget-tree redraw recursion stacked under a label's own
+    // draw/buffer-allocation chain (lv_draw_label -> lv_draw_sw_label -> draw_letter ->
+    // lv_draw_buf_create_ex -> malloc) - comfortably past 8KB together. Internal RAM has
+    // generous headroom for this (125KB+ free on the device that panicked), so this is sized
+    // with real margin rather than the next-exact fit.
+    xTaskCreatePinnedToCore(LvglTask, "lvgl", 20480, nullptr, 2, &g_task_handle, 1);
 }
 
 } // namespace ui
