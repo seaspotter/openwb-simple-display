@@ -409,7 +409,9 @@ void ShowStatusScreen(uint8_t chargepoint_count) {
         const config::AppConfig& cfg = config::Store().Get();
         for (uint8_t i = 0; i < chargepoint_count && i < config::AppConfig::kMaxChargepoints; ++i) {
             lv_obj_t* tile = widgets::CreatePagerTile(pager, i);
-            g_chargepoint_cards.push_back(CreateChargepointCard(tile, config::GetChargepointId(cfg, i)));
+            lv_obj_t* card = CreateChargepointCard(tile, config::GetChargepointId(cfg, i));
+            SetNameTapCallback(card, widgets::AdvancePagerFromTap, pager); // tap-to-advance alongside swipe
+            g_chargepoint_cards.push_back(card);
         }
         widgets::CreatePageDots(screen, pager);
     }

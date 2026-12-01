@@ -657,6 +657,18 @@ lv_obj_t* CreateChargepointCard(lv_obj_t* parent, uint8_t chargepoint_id) {
     return card;
 }
 
+void SetNameTapCallback(lv_obj_t* card, lv_event_cb_t cb, void* user_data) {
+    lv_obj_t* header_row = lv_obj_get_child(card, 0);
+    // header_left (bolt icon + name) is the deeper hit-test match, so it needs the bubble
+    // flag to reach header_row's handler — attaching cb directly to both was the first,
+    // unreachable-by-bubbling version of this.
+    lv_obj_t* header_left = lv_obj_get_child(header_row, 0);
+    lv_obj_add_flag(header_left, LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_add_event_cb(header_row, cb, LV_EVENT_CLICKED, user_data);
+    // Same enlarged-hit-area treatment as the lock icon/settings gear (kIconClickAreaPad).
+    lv_obj_set_ext_click_area(header_left, widgets::kIconClickAreaPad);
+}
+
 void RefreshChargepointCard(lv_obj_t* card, const openwb::ChargepointStatus& status) {
     auto* widgets = WidgetsOf(card);
     if (widgets == nullptr || !status.valid) return;
