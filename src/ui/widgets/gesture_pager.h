@@ -15,4 +15,8 @@ lv_obj_t* CreatePagerTile(lv_obj_t* pager, uint8_t index);
 // after all of `pager`'s tiles exist, since it reads the tile count at creation time.
 lv_obj_t* CreatePageDots(lv_obj_t* parent, lv_obj_t* pager);
 
+// LV_EVENT_CLICKED handler (user_data = the pager) that advances to the next tile,
+// wrapping around — tap-to-advance alongside swipe (see screens::SetNameTapCallback).
+void AdvancePagerFromTap(lv_event_t* e);
+
 } // namespace widgets

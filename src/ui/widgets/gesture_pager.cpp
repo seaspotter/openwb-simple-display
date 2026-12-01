@@ -82,4 +82,14 @@ lv_obj_t* CreatePageDots(lv_obj_t* parent, lv_obj_t* pager) {
     return dots;
 }
 
+void AdvancePagerFromTap(lv_event_t* e) {
+    auto* pager = static_cast<lv_obj_t*>(lv_event_get_user_data(e));
+    uint32_t count = lv_obj_get_child_count(pager);
+    if (count < 2) return;
+    lv_obj_t* active_tile = lv_tileview_get_tile_active(pager);
+    uint32_t active_index = active_tile != nullptr ? lv_obj_get_index(active_tile) : 0;
+    uint32_t next = (active_index + 1) % count;
+    lv_tileview_set_tile_by_index(pager, next, 0, LV_ANIM_ON);
+}
+
 } // namespace widgets
