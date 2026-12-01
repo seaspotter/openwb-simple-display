@@ -268,7 +268,19 @@ void Init() {
     // lv_draw_buf_create_ex -> malloc) - comfortably past 8KB together. Internal RAM has
     // generous headroom for this (125KB+ free on the device that panicked), so this is sized
     // with real margin rather than the next-exact fit.
-    xTaskCreatePinnedToCore(LvglTask, "lvgl", 20480, nullptr, 2, &g_task_handle, 1);
+    BaseType_t created =
+        xTaskCreatePinnedToCore(LvglTask, "lvgl", 20480, nullptr, 2, &g_task_handle, 1);
+    if (created != pdPASS) {
+        // Left unchecked, this stranded the device on the boot screen forever: no LVGL
+        // task means no render and no MQTT-driven UI, so esp_ota_mark_app_valid_cancel_
+        // rollback() (gated on a successful first render) never runs either — eventually
+        // caught by the bootloader's own rollback timeout, but not before looking dead to
+        // whoever's standing in front of it. Restarting at least gives a fresh attempt
+        // (worth it if the failure was transient heap pressure, not a hard ceiling) rather
+        // than sitting on a screen that never explains why it's stuck.
+        util::LogError(kTag, "LVGL task creation failed (out of memory?), restarting");
+        ESP.restart();
+    }
 }
 
 } // namespace ui
