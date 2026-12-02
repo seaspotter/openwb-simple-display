@@ -93,10 +93,10 @@ void test_log_payload_missing_field_defaults_to_zero() {
     TEST_ASSERT_EQUAL_FLOAT(0.0f, status.energy_charged_wh);
 }
 
-// openWB/pv/get/power is negative while generating; this project negates it back.
+// openWB/simpleAPI/pv/total/get/power is negative while generating; this project negates it back.
 void test_pv_power_is_negated_from_the_raw_topic_sign() {
     GlobalStatus global{};
-    TEST_ASSERT_TRUE(ParseGlobalTopic("openWB/pv/get/power", "-2885.0", global));
+    TEST_ASSERT_TRUE(ParseGlobalTopic("openWB/simpleAPI/pv/total/get/power", "-2885.0", global));
     TEST_ASSERT_EQUAL_FLOAT(2885.0f, global.pv_power_w);
 }
 
@@ -109,6 +109,18 @@ void test_grid_power_reads_the_simpleapi_mirror_topic() {
 void test_unrecognized_global_topic_returns_false() {
     GlobalStatus global{};
     TEST_ASSERT_FALSE(ParseGlobalTopic("openWB/some/other/topic", "1", global));
+}
+
+void test_user_management_active_parses_python_bool_string() {
+    GlobalStatus global{};
+    TEST_ASSERT_TRUE(ParseGlobalTopic("openWB/system/security/user_management_active", "True", global));
+    TEST_ASSERT_TRUE(global.openwb_user_management_active);
+}
+
+void test_allow_unencrypted_access_parses_python_bool_string() {
+    GlobalStatus global{};
+    TEST_ASSERT_TRUE(ParseGlobalTopic("openWB/general/allow_unencrypted_access", "False", global));
+    TEST_ASSERT_FALSE(global.openwb_allow_unencrypted_access);
 }
 
 void test_parse_hc_flag_recognizes_all_three_openwb_values() {
@@ -199,6 +211,8 @@ int main(int /*argc*/, char** /*argv*/) {
     RUN_TEST(test_pv_power_is_negated_from_the_raw_topic_sign);
     RUN_TEST(test_grid_power_reads_the_simpleapi_mirror_topic);
     RUN_TEST(test_unrecognized_global_topic_returns_false);
+    RUN_TEST(test_user_management_active_parses_python_bool_string);
+    RUN_TEST(test_allow_unencrypted_access_parses_python_bool_string);
     RUN_TEST(test_parse_hc_flag_recognizes_all_three_openwb_values);
     RUN_TEST(test_explicit_not_home_consumption_is_always_excluded);
     RUN_TEST(test_explicit_home_consumption_is_never_excluded);

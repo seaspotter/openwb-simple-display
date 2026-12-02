@@ -261,6 +261,11 @@ label:has(.info-btn) {
     margin-top: 0;
 }
 
+.status-message.warning {
+    color: var(--warning);
+    font-weight: 600;
+}
+
 /* Puts two related fields (e.g. a time range's start/end) side by side instead of each
    taking a full-width row — used for the dark-mode and sleep schedules' time pickers. */
 .field-row {

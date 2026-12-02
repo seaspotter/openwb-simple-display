@@ -696,7 +696,13 @@ void HandleGlobalMessage(const char* topic, const char* payload) {
 
     openwb::GlobalStatus global = state::State().GetGlobalStatus();
     if (!ParseGlobalTopic(topic, payload, global)) return;
-    global.valid = true;
+    // The two security/diagnostic topics stay readable even when user management denies
+    // every energy subscription (see GlobalStatus's comment) — only real energy data
+    // should flip valid, or a denied install would show a chart full of zeroes instead
+    // of no chart at all.
+    bool is_security_topic = strcmp(topic, "openWB/system/security/user_management_active") == 0 ||
+                              strcmp(topic, "openWB/general/allow_unencrypted_access") == 0;
+    if (!is_security_topic) global.valid = true;
     global.last_update_ms = millis();
     state::State().SetGlobalStatus(global);
 }
@@ -736,11 +742,15 @@ void OnMessage(char* topic, uint8_t* payload_bytes, unsigned int length) {
 void Subscribe() {
     const config::AppConfig& cfg = config::Store().Get();
 
-    g_mqtt.subscribe("openWB/pv/get/power");
+    // Battery has no simpleAPI total topic yet (only PV does) — switch once it lands.
+    g_mqtt.subscribe("openWB/simpleAPI/pv/total/get/power");
     g_mqtt.subscribe("openWB/bat/get/power");
     g_mqtt.subscribe("openWB/bat/get/soc");
     g_mqtt.subscribe("openWB/simpleAPI/counter/get/power");
     g_mqtt.subscribe("openWB/simpleAPI/counter/set/home_consumption");
+    // Readable anonymously even with user management on — see GlobalStatus's comment.
+    g_mqtt.subscribe("openWB/system/security/user_management_active");
+    g_mqtt.subscribe("openWB/general/allow_unencrypted_access");
     g_mqtt.subscribe(kHierarchyRootIdTopic);
     // Already known from a prior connection on this boot — a new MQTT session has no memory
     // of our old subscriptions, same reconnect handling as the extra counters/consumers
@@ -792,6 +802,15 @@ bool Connect() {
     g_mqtt.setServer(cfg.mqtt_host, cfg.mqtt_port);
     g_mqtt.setCallback(OnMessage);
     g_mqtt.setBufferSize(kMqttBufferSize);
+    // PubSubClient's default socketTimeout is 15s; its own blocking read loop
+    // (readByte's while(!available()) yield();) only cooperatively yields, which doesn't
+    // reliably let CPU 0's idle task run under this project's 5s task watchdog
+    // (CONFIG_ESP_TASK_WDT_TIMEOUT_S) — confirmed live: a slow-to-answer socket during
+    // the post-connect subscribe burst tripped it and rebooted the device. 4s here still
+    // leaves a watchdog-safe margin while giving connect()'s CONNACK read real broker
+    // latency slack; tightened further to 2s below, just for the subscribe burst that
+    // actually crashed, once the connection is up.
+    g_mqtt.setSocketTimeout(4);
 
     char client_id[48]; // device_name (<=31 chars) + '-' + 8 hex chars + NUL
     snprintf(client_id, sizeof(client_id), "%s-%08x", cfg.device_name,
@@ -803,6 +822,7 @@ bool Connect() {
 
     if (connected) {
         util::LogInfo(kTag, "connected to broker");
+        g_mqtt.setSocketTimeout(2);
         Subscribe();
     } else {
         util::LogWarn(kTag, "broker connect failed");

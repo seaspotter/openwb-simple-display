@@ -49,9 +49,9 @@ async function loadConfig() {
   document.getElementById("ota_auto_check").value = String(cfg.ota_auto_check);
   document.getElementById("ota_auto_install").value = String(cfg.ota_auto_install);
   document.getElementById("mqtt_host").value = cfg.mqtt_host || "";
-  document.getElementById("mqtt_port").value = cfg.mqtt_port || 1883;
   document.getElementById("mqtt_username").value = cfg.mqtt_username || "";
   document.getElementById("mqtt_use_tls").value = String(cfg.mqtt_use_tls);
+  currentMqttPort = cfg.mqtt_port;
   document.getElementById("chargepoint_ids").value = (cfg.chargepoint_ids || []).join(", ");
   // The common first-setup gap: a broker is saved, but no chargepoint has been picked
   // yet — that's always two separate saves (chargepoints only appear once the device
@@ -107,6 +107,23 @@ const kFieldToggles = [
   { select: "mqtt_use_tls", target: "mqtt-auth-fields", showValue: "true" },
 ];
 
+// No editable port field — simpleAPI only ever listens on 1883/8883, derived from the
+// Verbindung select, unless a just-picked discovered broker set an exact one (one-shot;
+// see renderBrokerResults). currentMqttPort carries that (or the already-saved port)
+// through later saves that don't touch the broker fields at all — without it, e.g.
+// saving a brightness change would silently flip a discovered non-default port back to
+// 1883/8883.
+let pendingDiscoveredPort = null;
+let currentMqttPort = null;
+
+function mqttPortForCurrentSelection() {
+  if (pendingDiscoveredPort !== null) {
+    currentMqttPort = pendingDiscoveredPort;
+    pendingDiscoveredPort = null;
+  }
+  return currentMqttPort;
+}
+
 function applyFieldToggle(toggle) {
   toggleFieldVisibility(toggle.select, toggle.target, toggle.showValue, toggle.displayValue || "block");
 }
@@ -120,6 +137,11 @@ function applyAllFieldToggles() {
 function initFieldToggles() {
   kFieldToggles.forEach((toggle) => {
     document.getElementById(toggle.select).addEventListener("change", () => applyFieldToggle(toggle));
+  });
+  // Manually switching Verschlüsselung (not picking a discovered broker, which sets
+  // pendingDiscoveredPort instead) moves the port to that choice's standard one.
+  document.getElementById("mqtt_use_tls").addEventListener("change", (e) => {
+    currentMqttPort = e.target.value === "true" ? 8883 : 1883;
   });
 }
 
@@ -190,7 +212,11 @@ function renderBrokerResults(brokers) {
   status.querySelectorAll(".broker-pick").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.getElementById("mqtt_host").value = btn.dataset.host;
-      document.getElementById("mqtt_port").value = btn.dataset.port;
+      // Always verified unencrypted, but mDNS can report a non-default port — carry
+      // that exact value through instead of assuming 1883.
+      document.getElementById("mqtt_use_tls").value = "false";
+      pendingDiscoveredPort = parseInt(btn.dataset.port, 10);
+      applyAllFieldToggles();
       // Saves the whole form, not just the broker fields — same as the main
       // "Speichern & Neustart" button, just triggered here instead of requiring a
       // separate click after picking a broker.
@@ -258,9 +284,24 @@ async function loadDiscoveredChargepoints() {
     .join("");
 }
 
+// Only catches "no credentials at all" — a configured but insufficiently-privileged
+// user is invisible from here (denied subscribes just deliver nothing), see the manual.
+// Deliberately doesn't require global.valid: that flag tracks energy data, which is
+// exactly what a denied subscribe prevents from ever arriving — requiring it here would
+// make the warning unreachable in the one case it exists to explain. The security/
+// diagnostic topics it reads are readable anonymously even when user management blocks
+// everything else (see GlobalStatus's comment), so they're available regardless.
+function updateUserManagementWarning(global) {
+  const warning = document.getElementById("user-management-warning");
+  const hasUsername = document.getElementById("mqtt_username").value.trim() !== "";
+  warning.hidden = !(global && global.openwb_user_management_active && !hasUsername);
+}
+
 async function loadStatus() {
   const res = await fetch("/api/status");
   const data = await res.json();
+
+  updateUserManagementWarning(data.global);
 
   const rows = [];
   if (data.global) {
@@ -326,7 +367,7 @@ function readSettingsForm() {
     ota_auto_check: document.getElementById("ota_auto_check").value === "true",
     ota_auto_install: document.getElementById("ota_auto_install").value === "true",
     mqtt_host: document.getElementById("mqtt_host").value,
-    mqtt_port: parseInt(document.getElementById("mqtt_port").value, 10),
+    mqtt_port: mqttPortForCurrentSelection(),
     mqtt_username: document.getElementById("mqtt_username").value,
     mqtt_use_tls: document.getElementById("mqtt_use_tls").value === "true",
     chargepoint_ids: chargepointIds,

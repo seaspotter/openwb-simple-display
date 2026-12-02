@@ -16,6 +16,24 @@
     Version steht in der Weboberfläche.
   </p>
 
+  <section class="panel" id="v0-1-17">
+    <h2>0.1.17</h2>
+    <ul>
+      <li><strong>Neu:</strong> Ladestand eines Batteriespeichers (falls vorhanden) jetzt
+        in der Statusleiste sichtbar — gelbes Batteriesymbol mit Prozentangabe, ganz
+        links.</li>
+      <li><strong>Neu:</strong> Die Weboberfläche warnt jetzt, wenn openWBs
+        Benutzerverwaltung aktiv ist, aber kein MQTT-Benutzername gesetzt wurde — siehe
+        die <a href="../anleitung/#benutzerverwaltung">neue Anleitung-Seite dazu</a>.</li>
+      <li>Vereinfachung: Der MQTT-Port in der Weboberfläche ist kein eigenes Feld mehr —
+        er ergibt sich automatisch aus der Verbindungsauswahl (1883 unverschlüsselt, 8883
+        TLS), da openWBs simpleAPI-Broker keinen anderen kennt.</li>
+      <li>Entfernt: Das Menü für Touch-Kalibrierung und WLAN-Reset per langem Druck direkt
+        am Display — funktionierte nicht zuverlässig. Beide Funktionen bleiben wie
+        gewohnt über die Weboberfläche erreichbar.</li>
+    </ul>
+  </section>
+
   <section class="panel" id="v0-1-16">
     <h2>0.1.16</h2>
     <ul>

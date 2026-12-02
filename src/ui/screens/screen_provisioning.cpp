@@ -25,8 +25,7 @@ void ShowProvisioningScreen(const char* ap_ssid, const char* ap_password) {
     lv_obj_set_width(instructions, lv_pct(90));
     // A plain hyphen, not an em dash — this project's generated fonts (see
     // ui/theme/fonts/fonts.h) only cover Latin-1 for German umlauts, so U+2014 renders
-    // as a tofu box (confirmed via the sim screenshot tool, same gotcha as pin_prompt.cpp's
-    // backspace symbol).
+    // as a tofu box (confirmed via the sim screenshot tool).
     lv_label_set_text(instructions, "Dieses WLAN verbinden - per QR-Code oder manuell:");
     lv_obj_set_style_text_align(instructions, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
 

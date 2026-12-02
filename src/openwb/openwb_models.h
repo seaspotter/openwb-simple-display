@@ -76,6 +76,14 @@ struct GlobalStatus {
     float home_consumption_w = 0;     // "Hausverbrauch" (unmeasured household base load)
     float meter_power_w = 0;          // "Zähler" (extra sub-meters beyond the grid root)
 
+    // openWB/system/security/user_management_active, openWB/general/allow_unencrypted_access
+    // — readable anonymously even when active. If active, every simpleAPI read/write
+    // needs the broker user's role to be "full-access"; a denied subscribe just
+    // delivers nothing, no MQTT-level error. We can only detect "no mqtt_username at
+    // all" from here — see api_routes.cpp/app.js for the resulting web UI warning.
+    bool openwb_user_management_active = false;
+    bool openwb_allow_unencrypted_access = true; // matches openWB's own default
+
     uint32_t last_update_ms = 0;
 };
 

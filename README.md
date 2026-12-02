@@ -26,9 +26,8 @@ Funktional vollständig und auf echter Hardware im Dauerbetrieb getestet: Live-S
 aller konfigurierten Ladepunkte, Touch-Steuerung (Lademodus, Ladestrom, Ladebegrenzung,
 Eco-Preis, Sperren), lokale Weboberfläche, browserbasierte Erstinstallation und Updates
 (mit signierter Firmware und automatischem Rollback), sowie ein automatischer
-Hell/Dunkel-Wechsel nach Uhrzeit oder Sonnenstand. Noch vor dem ersten getaggten
-Release — siehe [`docs/`](docs/) für die Installationsseite (sobald unter GitHub Pages
-veröffentlicht).
+Hell/Dunkel-Wechsel nach Uhrzeit oder Sonnenstand. Released und über GitHub Pages
+installierbar — aktuelle Version siehe [Changelog](https://seaspotter.github.io/openwb-simple-display/changelog/).
 
 ## Hardware
 
@@ -104,7 +103,7 @@ src/openwb/   openWB-MQTT-Anbindung (Status-Abonnement + Steuerbefehle)
 src/state/    Gemeinsamer App-Status zwischen Netzwerk-Task und UI-Task
 src/ui/       LVGL-Screens, Widgets und das von quartz abgeleitete Theme
 src/web/      Lokaler Web-Einstellungsserver (ESPAsyncWebServer) — einziger Ort für
-              Einstellungen außer dem WLAN-Reset (siehe src/ui/wifi_reset_prompt.h)
+              Einstellungen, Touch-Kalibrierung und WLAN-Reset
 src/ota/      Firmware-Update-Manager
 src/sim/      Desktop-Screenshot-/Interaktiv-Tools (siehe "Die Oberfläche ansehen" oben)
               — werden nie in die echte Firmware eingebaut

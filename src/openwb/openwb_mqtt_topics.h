@@ -110,8 +110,10 @@ inline void ParseLogPayload(const char* payload, ChargepointStatus& out) {
 
 // Parses one of the global (non-chargepoint) topics this project subscribes to.
 inline bool ParseGlobalTopic(const char* topic, const char* payload, GlobalStatus& out) {
-    if (strcmp(topic, "openWB/pv/get/power") == 0) {
-        out.pv_power_w = -static_cast<float>(atof(payload)); // negative while generating
+    if (strcmp(topic, "openWB/simpleAPI/pv/total/get/power") == 0) {
+        // negative while generating — simpleAPI's total sums the raw per-component
+        // values unchanged, so the sign carries through.
+        out.pv_power_w = -static_cast<float>(atof(payload));
     } else if (strcmp(topic, "openWB/bat/get/power") == 0) {
         out.battery_power_w = static_cast<float>(atof(payload));
     } else if (strcmp(topic, "openWB/bat/get/soc") == 0) {
@@ -120,6 +122,10 @@ inline bool ParseGlobalTopic(const char* topic, const char* payload, GlobalStatu
         out.home_consumption_w = static_cast<float>(atof(payload));
     } else if (strcmp(topic, "openWB/simpleAPI/counter/get/power") == 0) {
         out.grid_power_w = static_cast<float>(atof(payload)); // assumes lowest id is the grid root
+    } else if (strcmp(topic, "openWB/system/security/user_management_active") == 0) {
+        out.openwb_user_management_active = ParseBool(payload);
+    } else if (strcmp(topic, "openWB/general/allow_unencrypted_access") == 0) {
+        out.openwb_allow_unencrypted_access = ParseBool(payload);
     } else {
         return false;
     }
