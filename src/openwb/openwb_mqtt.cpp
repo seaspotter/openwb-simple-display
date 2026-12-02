@@ -796,6 +796,14 @@ bool Connect() {
     g_mqtt.setServer(cfg.mqtt_host, cfg.mqtt_port);
     g_mqtt.setCallback(OnMessage);
     g_mqtt.setBufferSize(kMqttBufferSize);
+    // PubSubClient's default socketTimeout is 15s; its own blocking read loop
+    // (readByte's while(!available()) yield();) only cooperatively yields, which doesn't
+    // reliably let CPU 0's idle task run under this project's 5s task watchdog
+    // (CONFIG_ESP_TASK_WDT_TIMEOUT_S) — confirmed live: a slow-to-answer socket during
+    // the post-connect subscribe burst tripped it and rebooted the device. Bounding this
+    // well under 5s means a stalled read gives up and returns to NetTask's own loop
+    // (which does yield for real) before the watchdog window elapses.
+    g_mqtt.setSocketTimeout(2);
 
     char client_id[48]; // device_name (<=31 chars) + '-' + 8 hex chars + NUL
     snprintf(client_id, sizeof(client_id), "%s-%08x", cfg.device_name,
