@@ -351,6 +351,25 @@
       eigenen Subnetz) und bestätigt jeden Fund per echter MQTT-Verbindung, statt nur zu
       prüfen, ob irgendetwas auf Port 1883 antwortet — kann je nach Netzwerkgröße einige
       Sekunden bis gut eine halbe Minute dauern.</p>
+    <h3 id="benutzerverwaltung">Benutzerverwaltung (openWB)</h3>
+    <p>Falls in openWB die Benutzerverwaltung aktiv ist: dieses Display braucht dafür
+      einen openWB-Benutzer mit der Rolle <strong>„full-access"</strong> — eine engere,
+      auf einzelne Ladepunkte beschränkte Rolle reicht <strong>nicht</strong>, weil das
+      Display komplett über MQTT läuft und dafür den gesamten
+      <code>openWB/simpleAPI/</code>-Baum lesen sowie darauf schreiben muss. Fehlt die
+      passende Rolle, verbindet sich das Display trotzdem scheinbar normal — openWB
+      quittiert jedes MQTT-Abonnement, liefert für nicht erlaubte Themen aber einfach
+      nichts, ohne Fehlermeldung. Das Ergebnis sieht identisch aus wie „noch keine
+      Verbindung" oder „noch kein Ladepunkt ausgewählt".</p>
+    <p>Dieses Display erkennt nur den Fall „Benutzerverwaltung aktiv, aber gar kein
+      Benutzername eingetragen" und zeigt dafür eine Warnung direkt im
+      MQTT-Broker-Feld dieser Seite. Ist ein Benutzername gesetzt, aber mit der
+      falschen Rolle, bleibt das für das Display unsichtbar — das lässt sich von hier
+      aus technisch nicht unterscheiden.</p>
+    <p><small>Mit aktiver Benutzerverwaltung erzwingt openWB zusätzlich TLS (Port 8883) —
+      der unverschlüsselte Port 1883 existiert dann nicht mehr, worauf „openWB im
+      Netzwerk suchen" angewiesen ist. Host, TLS, Benutzername und Passwort müssen dann
+      von Hand eingetragen werden.</small></p>
     <h3>Display</h3>
     <p>Helligkeit, Bildschirm-Timeout (Sekunden Inaktivität bis zum Abdunkeln, 0 = nie),
       zeitgesteuertes Abschalten (z.&nbsp;B. nachts zwischen 22:00 und 06:00 Uhr — unabhängig

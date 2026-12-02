@@ -112,6 +112,20 @@ void test_unrecognized_global_topic_returns_false() {
     TEST_ASSERT_FALSE(ParseGlobalTopic("openWB/some/other/topic", "1", global));
 }
 
+// Readable anonymously even when user management is on — see GlobalStatus's comment on
+// why this is the one case this project can actually detect and warn about.
+void test_user_management_active_parses_python_bool_string() {
+    GlobalStatus global{};
+    TEST_ASSERT_TRUE(ParseGlobalTopic("openWB/system/security/user_management_active", "True", global));
+    TEST_ASSERT_TRUE(global.openwb_user_management_active);
+}
+
+void test_allow_unencrypted_access_parses_python_bool_string() {
+    GlobalStatus global{};
+    TEST_ASSERT_TRUE(ParseGlobalTopic("openWB/general/allow_unencrypted_access", "False", global));
+    TEST_ASSERT_FALSE(global.openwb_allow_unencrypted_access);
+}
+
 void test_parse_hc_flag_recognizes_all_three_openwb_values() {
     TEST_ASSERT_TRUE(ParseHcFlag("home_consumption") == HcFlag::kHome);
     TEST_ASSERT_TRUE(ParseHcFlag("no_home_consumption") == HcFlag::kNotHome);
@@ -200,6 +214,8 @@ int main(int /*argc*/, char** /*argv*/) {
     RUN_TEST(test_pv_power_is_negated_from_the_raw_topic_sign);
     RUN_TEST(test_grid_power_reads_the_simpleapi_mirror_topic);
     RUN_TEST(test_unrecognized_global_topic_returns_false);
+    RUN_TEST(test_user_management_active_parses_python_bool_string);
+    RUN_TEST(test_allow_unencrypted_access_parses_python_bool_string);
     RUN_TEST(test_parse_hc_flag_recognizes_all_three_openwb_values);
     RUN_TEST(test_explicit_not_home_consumption_is_always_excluded);
     RUN_TEST(test_explicit_home_consumption_is_never_excluded);

@@ -25,6 +25,16 @@ function formatUptime(seconds) {
   return `${m} Min.`;
 }
 
+async function loadOpenwbStatus() {
+  const res = await fetch("/api/status");
+  const data = await res.json();
+  if (!data.global || !data.global.valid) return; // not yet received, leave the "-" placeholder
+  document.getElementById("openwb-user-management").textContent =
+    data.global.openwb_user_management_active ? "Aktiv" : "Inaktiv";
+  document.getElementById("openwb-unencrypted-access").textContent =
+    data.global.openwb_allow_unencrypted_access ? "Ja" : "Nein";
+}
+
 async function loadInfo() {
   const res = await fetch("/api/info");
   const info = await res.json();
@@ -51,4 +61,6 @@ async function loadInfo() {
 
 initWebUiTheme();
 loadInfo();
+loadOpenwbStatus();
 setInterval(loadInfo, 5000);
+setInterval(loadOpenwbStatus, 5000);

@@ -117,6 +117,13 @@
     <div class="column">
       <section class="panel">
         <h2>MQTT-Broker (openWB)</h2>
+        <div id="user-management-warning" class="status-message warning" hidden>
+          openWB hat die Benutzerverwaltung aktiv, aber hier ist kein Benutzername
+          gesetzt — ohne Zugangsdaten mit der Rolle „full-access" zeigt dieses Display
+          keine Daten an, auch ohne Fehlermeldung. Siehe
+          <a href="https://seaspotter.github.io/openwb-simple-display/anleitung/#benutzerverwaltung"
+            target="_blank" rel="noopener">Anleitung</a>.
+        </div>
         <button class="secondary" id="discover-broker-btn">openWB im Netzwerk suchen</button>
         <div id="broker-discovery-status" class="status-message"></div>
         <label for="mqtt_host">Host oder IP</label>

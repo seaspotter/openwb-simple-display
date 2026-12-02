@@ -122,6 +122,10 @@ inline bool ParseGlobalTopic(const char* topic, const char* payload, GlobalStatu
         out.home_consumption_w = static_cast<float>(atof(payload));
     } else if (strcmp(topic, "openWB/simpleAPI/counter/get/power") == 0) {
         out.grid_power_w = static_cast<float>(atof(payload)); // assumes lowest id is the grid root
+    } else if (strcmp(topic, "openWB/system/security/user_management_active") == 0) {
+        out.openwb_user_management_active = ParseBool(payload);
+    } else if (strcmp(topic, "openWB/general/allow_unencrypted_access") == 0) {
+        out.openwb_allow_unencrypted_access = ParseBool(payload);
     } else {
         return false;
     }

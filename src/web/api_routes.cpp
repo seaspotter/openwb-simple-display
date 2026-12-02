@@ -166,6 +166,8 @@ void HandleGetStatus(AsyncWebServerRequest* request) {
     g["consumer_power_w"] = global.consumer_power_w;
     g["home_consumption_w"] = global.home_consumption_w;
     g["meter_power_w"] = global.meter_power_w;
+    g["openwb_user_management_active"] = global.openwb_user_management_active;
+    g["openwb_allow_unencrypted_access"] = global.openwb_allow_unencrypted_access;
 
     SendJson(request, doc);
 }

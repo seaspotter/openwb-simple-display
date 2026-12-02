@@ -743,6 +743,9 @@ void Subscribe() {
     g_mqtt.subscribe("openWB/bat/get/soc");
     g_mqtt.subscribe("openWB/simpleAPI/counter/get/power");
     g_mqtt.subscribe("openWB/simpleAPI/counter/set/home_consumption");
+    // Readable anonymously even with user management on — see GlobalStatus's comment.
+    g_mqtt.subscribe("openWB/system/security/user_management_active");
+    g_mqtt.subscribe("openWB/general/allow_unencrypted_access");
     g_mqtt.subscribe(kHierarchyRootIdTopic);
     // Already known from a prior connection on this boot — a new MQTT session has no memory
     // of our old subscriptions, same reconnect handling as the extra counters/consumers

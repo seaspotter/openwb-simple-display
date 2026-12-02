@@ -268,9 +268,21 @@ async function loadDiscoveredChargepoints() {
     .join("");
 }
 
+// openWB's user_management_active is readable anonymously even when it's on, but a
+// denied simpleAPI subscribe just delivers nothing — no error to detect "wrong role"
+// from. This can only catch the "no credentials at all" case; a configured but
+// insufficiently-privileged user is invisible to the device, see the manual.
+function updateUserManagementWarning(global) {
+  const warning = document.getElementById("user-management-warning");
+  const hasUsername = document.getElementById("mqtt_username").value.trim() !== "";
+  warning.hidden = !(global && global.valid && global.openwb_user_management_active && !hasUsername);
+}
+
 async function loadStatus() {
   const res = await fetch("/api/status");
   const data = await res.json();
+
+  updateUserManagementWarning(data.global);
 
   const rows = [];
   if (data.global) {
