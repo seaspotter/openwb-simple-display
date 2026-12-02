@@ -24,7 +24,6 @@
     <li><a href="#flow">Energiefluss-Diagramm</a></li>
     <li><a href="#ladepunktkarte">Ladepunkt-Karte</a></li>
     <li><a href="#popup">Einstellungen-Popup</a></li>
-    <li><a href="#display-einstellungen">Geräte-Aktionen am Display</a></li>
     <li><a href="#wlan-reset">WLAN zurücksetzen</a></li>
     <li><a href="#update">Firmware-Updates</a></li>
     <li><a href="#weboberflaeche">Weboberfläche</a></li>
@@ -95,8 +94,8 @@
         zeigt es die eigene IP-Adresse (und den Hostnamen <code>openwb-simple-display.local</code>)
         auf dem Bildschirm an — diese Adresse auf einem Gerät im selben WLAN im Browser
         öffnen. Dort auf „openWB im Netzwerk suchen" tippen, den gefundenen Broker
-        übernehmen (Port, Benutzername und Passwort bleiben bei einer
-        Standardinstallation leer) und die erkannten Ladepunkte ankreuzen (bis zu 6; eine
+        übernehmen (Benutzername und Passwort bleiben bei einer Standardinstallation
+        leer) und die erkannten Ladepunkte ankreuzen (bis zu 6; eine
         manuelle ID-Eingabe bleibt als Rückfalloption, falls einer noch nicht erkannt
         wird). Die Auswahl eines gefundenen Brokers speichert automatisch und startet
         das Display neu — die Seite lädt danach von selbst neu.</li>
@@ -110,24 +109,23 @@
 
   <section class="panel" id="statusleiste">
     <h2>Statusleiste (oben am Display)</h2>
-    <p>Von links nach rechts: Uhrzeit, dann bis zu drei Symbole, die nur erscheinen, wenn
+    <p>Von links nach rechts: Uhrzeit, dann bis zu vier Symbole, die nur erscheinen, wenn
       sie etwas zu melden haben:</p>
     <ul class="legend">
-      <li><img class="icon" src="../assets/icons/icon-wifi-muted.svg" alt="" /><img
-          class="icon" src="../assets/icons/icon-wifi-off-error.svg" alt="" />
-        <span>Grau, wenn verbunden; rot und durchgestrichen, wenn die Verbindung
-        fehlt.</span></li>
+      <li><img class="icon" src="../assets/icons/icon-battery-battery.svg" alt="" />
+        <span>Gelb, mit Ladestand in Prozent, immer ganz links — erscheint nur, wenn
+        openWB einen Batteriespeicher mit Ladestand meldet.</span></li>
+      <li><img class="icon" src="../assets/icons/icon-alert-triangle-warning.svg" alt="" />
+        <span>Erscheint, wenn ein konfigurierter Ladepunkt einen Fehler meldet.</span></li>
       <li><img class="icon" src="../assets/icons/icon-cloud-download-accent.svg" alt="" />
         <span>Erscheint nur, wenn eine neue Firmware-Version gefunden wurde (automatisch
         oder manuell geprüft). Installiert wird in der <a href="#weboberflaeche">Weboberfläche</a>,
         nicht am Display — siehe <a href="#update">Firmware-Updates</a>.</span></li>
-      <li><img class="icon" src="../assets/icons/icon-alert-triangle-warning.svg" alt="" />
-        <span>Erscheint, wenn ein konfigurierter Ladepunkt einen Fehler meldet.</span></li>
+      <li><img class="icon" src="../assets/icons/icon-wifi-muted.svg" alt="" /><img
+          class="icon" src="../assets/icons/icon-wifi-off-error.svg" alt="" />
+        <span>Grau, wenn verbunden; rot und durchgestrichen, wenn die Verbindung
+        fehlt.</span></li>
     </ul>
-    <p>Ein langer Druck auf die Ladepunkt-Karte (bzw. das Energiefluss-Feld bei mehreren
-      Ladepunkten) öffnet die <a href="#display-einstellungen">Geräte-Aktionen am
-      Display</a> — Touch-Kalibrierung und WLAN-Reset, auch ohne WLAN-Verbindung
-      nutzbar.</p>
   </section>
 
   <section class="panel" id="flow">
@@ -137,8 +135,9 @@
       die Energie gerade kommt, unten, wohin sie fließt. Beide zeigen nur Kategorien mit
       einem Wert über null — jede sortiert sich bei jeder Aktualisierung neu von klein
       nach groß ein, die Position einer Kategorie ist also nicht fest. Darunter lässt
-      sich zwischen den Ladepunkt-Karten wischen; die Punkte unter der Karte zeigen, wie
-      viele es gibt und welche gerade angezeigt wird.</p>
+      sich zwischen den Ladepunkt-Karten wischen, oder durch Tippen auf den Namen eines
+      Ladepunkts zum nächsten wechseln; die Punkte unter der Karte zeigen, wie viele es
+      gibt und welche gerade angezeigt wird.</p>
     <div class="screenshots">
       <figure>
         <img src="../assets/screenshot-multi-light.png" alt="Energiefluss-Diagramm über mehreren Ladepunkt-Karten" />
@@ -196,7 +195,9 @@
     <h3>Kopfzeile</h3>
     <ul class="legend">
       <li><img class="icon" src="../assets/icons/icon-bolt-chargepoint.svg" alt="" />
-        <span><strong>Name</strong> des Ladepunkts (fett, links)</span></li>
+        <span><strong>Name</strong> des Ladepunkts (fett, links) — bei mehreren
+        Ladepunkten wechselt ein Antippen zum nächsten, siehe
+        <a href="#flow">Energiefluss-Diagramm</a>.</span></li>
       <li><img class="icon" src="../assets/icons/icon-lock-open-pv.svg" alt="" /><img
           class="icon" src="../assets/icons/icon-lock-error.svg" alt="" />
         <span>Grün = entsperrt, rot = gesperrt. Antippen schaltet um.</span></li>
@@ -273,41 +274,16 @@
       Einstellungs-Popup.</p>
   </section>
 
-  <section class="panel" id="display-einstellungen">
-    <h2>Geräte-Aktionen am Display</h2>
-    <p>Ein langer Druck auf die Ladepunkt-Karte (bzw. das Energiefluss-Feld bei mehreren
-      Ladepunkten) öffnet ein kleines Menü — bewusst auf die beiden Aktionen beschränkt,
-      die auch ohne WLAN-Verbindung funktionieren müssen. Helligkeit, Firmware-Updates und
-      alle übrigen Einstellungen (MQTT-Broker, Ladepunkt-IDs, Bildschirm-Timeout, PIN, …)
-      sind ausschließlich der <a href="#weboberflaeche">Weboberfläche</a> vorbehalten.</p>
-    <div class="screenshots">
-      <figure>
-        <img src="../assets/screenshot-actions-menu.png" alt="Geräte-Aktionen-Menü direkt am Display" />
-        <figcaption>Geräte-Aktionen am Display</figcaption>
-      </figure>
-    </div>
-    <ul class="legend">
-      <li><span class="dot" style="--dot: var(--chargepoint)"></span>
-        <span><strong>Touch kalibrieren</strong> — startet den 2-Punkt-Kalibrierungs-Assistenten</span></li>
-      <li><span class="dot" style="--dot: var(--grid)"></span>
-        <span><strong>WLAN zurücksetzen</strong> — siehe <a href="#wlan-reset">unten</a></span></li>
-    </ul>
-  </section>
-
   <section class="panel" id="wlan-reset">
     <h2>WLAN zurücksetzen</h2>
-    <p>Zwei gleichwertige Wege, je nachdem, was gerade erreichbar ist:</p>
-    <ol class="steps">
-      <li><strong>Langer Druck</strong> auf die Ladepunkt-Karte bzw. das
-        Energiefluss-Feld, dann „WLAN zurücksetzen" im <a href="#display-einstellungen">
-        Geräte-Aktionen-Menü</a> — funktioniert immer, auch wenn weder WLAN noch
-        Weboberfläche erreichbar sind.</li>
-      <li>Button „WLAN zurücksetzen" in der <a href="#weboberflaeche">Weboberfläche</a> —
-        nur nutzbar, solange diese noch erreichbar ist.</li>
-    </ol>
-    <p>In beiden Fällen: eine Sicherheitsabfrage, dann startet das Display neu und
-      zeigt wieder das Einrichtungs-WLAN <code>openwb-simple-display-setup</code> — die
+    <p>Button „WLAN zurücksetzen" in der <a href="#weboberflaeche">Weboberfläche</a> —
+      eine Sicherheitsabfrage, dann startet das Display neu und zeigt wieder das
+      Einrichtungs-WLAN <code>openwb-simple-display-setup</code> — die
       <a href="#einrichtung">Ersteinrichtung</a> beginnt von vorn.</p>
+    <p><small>Setzt ausschließlich die WLAN-Zugangsdaten zurück — openWB-Broker,
+      Ladepunkt-IDs und alle übrigen Einstellungen bleiben erhalten. Ist auch die
+      Weboberfläche nicht erreichbar, hilft nur ein erneutes Flashen (siehe
+      <a href="#pin">PIN-Schutz</a> unten zur „Erase device"-Option).</small></p>
   </section>
 
   <section class="panel" id="update">
@@ -366,9 +342,11 @@
       diesem Browser (gemerkt per Browser, nicht am Gerät gespeichert) — unabhängig von
       der „Darstellung" des Displays selbst weiter unten.</p>
     <h3>MQTT-Broker (openWB)</h3>
-    <p>Host/IP, Port, optional Benutzername/Passwort und TLS, sowie die
-      Ladepunkt-ID(s) — die einzigen wirklich notwendigen Angaben, siehe
-      <a href="#einrichtung">Ersteinrichtung</a>. „openWB im Netzwerk suchen" sucht die
+    <p>Host/IP, optional Benutzername/Passwort und TLS, sowie die Ladepunkt-ID(s) — die
+      einzigen wirklich notwendigen Angaben, siehe <a href="#einrichtung">Ersteinrichtung</a>.
+      Der Port ergibt sich automatisch aus der TLS-Auswahl (1883 unverschlüsselt, 8883
+      TLS) — openWBs MQTT-Broker für die simpleAPI kennt keinen anderen. „openWB im
+      Netzwerk suchen" sucht die
       eigene openWB-Installation automatisch (per mDNS, sonst per Netzwerk-Scan im
       eigenen Subnetz) und bestätigt jeden Fund per echter MQTT-Verbindung, statt nur zu
       prüfen, ob irgendetwas auf Port 1883 antwortet — kann je nach Netzwerkgröße einige
@@ -389,6 +367,15 @@
       einstellbar.</p>
     <h3>WLAN</h3>
     <p>Siehe <a href="#wlan-reset">WLAN zurücksetzen</a> oben.</p>
+    <h3>Touchscreen</h3>
+    <p>Button „Touch kalibrieren" startet denselben 2-Punkt-Kalibrierungs-Assistenten auf
+      dem Display selbst — nur über diese Schaltfläche erreichbar, es gibt dafür keine
+      Bedienung direkt am Gerät.</p>
+    <h3>Diagnose</h3>
+    <p>Lädt eine Textdatei mit Firmware-Version, Speicherbelegung, Touch-Kalibrierung und
+      den letzten Log-Zeilen herunter — zum Anhängen an eine Fehlermeldung. Die
+      Log-Zeilen überleben einen Absturz oder Watchdog-Neustart, aber keinen
+      Stromausfall.</p>
     <h3>Sicherheit</h3>
     <p>Siehe <a href="#pin">PIN-Schutz</a> unten.</p>
     <h3>Einstellungen zurücksetzen</h3>
@@ -404,10 +391,9 @@
     <h2>PIN-Schutz</h2>
     <p>Ohne PIN ist die Weboberfläche für jeden im selben WLAN ohne Anmeldung
       erreichbar — für ein privates Heimnetz meist unproblematisch, aber optional
-      absicherbar. Ein gesetzter PIN schützt Einstellungen, Firmware-Updates und den
-      WLAN-Reset-Button in der Weboberfläche per HTTP-Basic-Auth-Abfrage (Benutzername
-      <code>user</code>, Passwort = PIN) sowie das Einstellungen-Menü direkt am Display — dort
-      per Zahlenfeld, der PIN besteht deshalb nur aus Ziffern.</p>
+      absicherbar. Ein gesetzter, rein numerischer PIN schützt Einstellungen,
+      Firmware-Updates und den WLAN-Reset-Button in der Weboberfläche per
+      HTTP-Basic-Auth-Abfrage (Benutzername <code>user</code>, Passwort = PIN).</p>
     <p><strong>PIN vergessen?</strong> Es gibt dafür keinen Reset außer einem erneuten
       Flashen der Firmware mit aktivierter Option „Erase device" im Installer — das löscht
       dabei alle gespeicherten Einstellungen, nicht nur den PIN.</p>

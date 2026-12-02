@@ -49,7 +49,6 @@ async function loadConfig() {
   document.getElementById("ota_auto_check").value = String(cfg.ota_auto_check);
   document.getElementById("ota_auto_install").value = String(cfg.ota_auto_install);
   document.getElementById("mqtt_host").value = cfg.mqtt_host || "";
-  document.getElementById("mqtt_port").value = cfg.mqtt_port || 1883;
   document.getElementById("mqtt_username").value = cfg.mqtt_username || "";
   document.getElementById("mqtt_use_tls").value = String(cfg.mqtt_use_tls);
   document.getElementById("chargepoint_ids").value = (cfg.chargepoint_ids || []).join(", ");
@@ -106,6 +105,13 @@ const kFieldToggles = [
   { select: "dark_mode_schedule", target: "schedule-time-fields", showValue: "1", displayValue: "flex" },
   { select: "mqtt_use_tls", target: "mqtt-auth-fields", showValue: "true" },
 ];
+
+// openWB's simpleAPI-over-MQTT broker only ever listens on 1883 (plaintext) or 8883
+// (TLS) — there is no custom-port case to support, so the port isn't a separate editable
+// field at all; it's derived purely from the Verbindung select at save time.
+function mqttPortForCurrentSelection() {
+  return document.getElementById("mqtt_use_tls").value === "true" ? 8883 : 1883;
+}
 
 function applyFieldToggle(toggle) {
   toggleFieldVisibility(toggle.select, toggle.target, toggle.showValue, toggle.displayValue || "block");
@@ -184,13 +190,17 @@ function renderBrokerResults(brokers) {
   status.innerHTML = brokers
     .map(
       (b) =>
-        `<button type="button" class="secondary broker-pick" data-host="${escapeHtml(b.host)}" data-port="${b.port}">${escapeHtml(b.host)}:${b.port} verwenden</button>`
+        `<button type="button" class="secondary broker-pick" data-host="${escapeHtml(b.host)}">${escapeHtml(b.host)} verwenden</button>`
     )
     .join(" ");
   status.querySelectorAll(".broker-pick").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.getElementById("mqtt_host").value = btn.dataset.host;
-      document.getElementById("mqtt_port").value = btn.dataset.port;
+      // The scan only ever verifies a broker over plaintext MQTT (see
+      // broker_discovery.cpp's VerifyOpenwbBroker) — never TLS — so anything it finds is
+      // reachable unencrypted on 1883; mqttPortForCurrentSelection() picks that up.
+      document.getElementById("mqtt_use_tls").value = "false";
+      applyAllFieldToggles();
       // Saves the whole form, not just the broker fields — same as the main
       // "Speichern & Neustart" button, just triggered here instead of requiring a
       // separate click after picking a broker.
@@ -326,7 +336,7 @@ function readSettingsForm() {
     ota_auto_check: document.getElementById("ota_auto_check").value === "true",
     ota_auto_install: document.getElementById("ota_auto_install").value === "true",
     mqtt_host: document.getElementById("mqtt_host").value,
-    mqtt_port: parseInt(document.getElementById("mqtt_port").value, 10),
+    mqtt_port: mqttPortForCurrentSelection(),
     mqtt_username: document.getElementById("mqtt_username").value,
     mqtt_use_tls: document.getElementById("mqtt_use_tls").value === "true",
     chargepoint_ids: chargepointIds,

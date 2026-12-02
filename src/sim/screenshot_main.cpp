@@ -16,7 +16,6 @@
 #include "ui/screens/screen_status.h"
 #include "ui/screens/screen_touch_calibration.h"
 #include "ui/theme/theme_quartz.h"
-#include "ui/wifi_reset_prompt.h"
 
 namespace {
 
@@ -149,20 +148,6 @@ int main() {
     // ShowStatusScreen() call — the exact use-after-free class of bug StopRefreshTimer
     // exists to prevent elsewhere, just in this module instead.
     Settle(1700); // 1700 * 16ms > 25000ms + 1500ms, with margin
-
-    screens::ShowStatusScreen(1);
-    Settle();
-    ui::ShowWifiResetPrompt();
-    Settle();
-    WriteBmp((out_dir + "/06_wifi_reset_prompt_light.bmp").c_str());
-    // A msgbox created with a null parent attaches to LVGL's top layer, which survives
-    // lv_screen_load() — without this it'd still show up in every screenshot below.
-    lv_obj_clean(lv_layer_top());
-
-    screens::DebugOpenActionsMenu();
-    Settle();
-    WriteBmp((out_dir + "/06b_actions_menu_light.bmp").c_str());
-    lv_obj_clean(lv_layer_top());
 
     // Keep dark_mode in sync with the theme — some widgets read it directly.
     config::Store().Update([](config::AppConfig& c) { c.dark_mode = true; });
