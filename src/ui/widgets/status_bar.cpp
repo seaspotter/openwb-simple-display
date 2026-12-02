@@ -123,8 +123,7 @@ lv_obj_t* CreateStatusBar(lv_obj_t* parent) {
     // Wider than this row strictly needs visually — see kIconRowGap's comment.
     lv_obj_t* icons_row = CreateGroupRow(bar, LV_FLEX_ALIGN_START, kIconRowGap);
 
-    // Created first so it's always leftmost in icons_row, ahead of fault/update/
-    // connection — flex row order follows child-creation order.
+    // Created first so it's always leftmost — flex row order follows creation order.
     bar_widgets->battery_group = CreateGroupRow(icons_row, LV_FLEX_ALIGN_START, 4);
     bar_widgets->battery_icon = CreateIconLabel(bar_widgets->battery_group, icon::Glyph::kBattery,
                                                   colors.battery);

@@ -93,8 +93,7 @@ void test_log_payload_missing_field_defaults_to_zero() {
     TEST_ASSERT_EQUAL_FLOAT(0.0f, status.energy_charged_wh);
 }
 
-// openWB/simpleAPI/pv/total/get/power is negative while generating; this project negates
-// it back (same sign convention as the raw per-component topics it's summed from).
+// openWB/simpleAPI/pv/total/get/power is negative while generating; this project negates it back.
 void test_pv_power_is_negated_from_the_raw_topic_sign() {
     GlobalStatus global{};
     TEST_ASSERT_TRUE(ParseGlobalTopic("openWB/simpleAPI/pv/total/get/power", "-2885.0", global));
@@ -112,8 +111,6 @@ void test_unrecognized_global_topic_returns_false() {
     TEST_ASSERT_FALSE(ParseGlobalTopic("openWB/some/other/topic", "1", global));
 }
 
-// Readable anonymously even when user management is on — see GlobalStatus's comment on
-// why this is the one case this project can actually detect and warn about.
 void test_user_management_active_parses_python_bool_string() {
     GlobalStatus global{};
     TEST_ASSERT_TRUE(ParseGlobalTopic("openWB/system/security/user_management_active", "True", global));

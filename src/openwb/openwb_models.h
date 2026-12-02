@@ -77,14 +77,10 @@ struct GlobalStatus {
     float meter_power_w = 0;          // "Zähler" (extra sub-meters beyond the grid root)
 
     // openWB/system/security/user_management_active, openWB/general/allow_unencrypted_access
-    // — readable anonymously even with user management on. With it active, every
-    // openWB/simpleAPI/# read AND the openWB/simpleAPI/set/# write path this project
-    // relies on both need the broker user's role to be "full-access" (a narrower
-    // per-chargepoint role isn't enough) — and a denied subscribe is acknowledged but
-    // silently delivers nothing, so there's no MQTT-level error to detect that from.
-    // This flag is the one thing we CAN detect: user management on with no mqtt_username
-    // configured at all, surfaced as a web UI warning (see api_routes.cpp/app.js)
-    // instead of just showing no data with no explanation.
+    // — readable anonymously even when active. If active, every simpleAPI read/write
+    // needs the broker user's role to be "full-access"; a denied subscribe just
+    // delivers nothing, no MQTT-level error. We can only detect "no mqtt_username at
+    // all" from here — see api_routes.cpp/app.js for the resulting web UI warning.
     bool openwb_user_management_active = false;
     bool openwb_allow_unencrypted_access = true; // matches openWB's own default
 

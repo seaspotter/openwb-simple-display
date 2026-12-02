@@ -106,10 +106,17 @@ const kFieldToggles = [
   { select: "mqtt_use_tls", target: "mqtt-auth-fields", showValue: "true" },
 ];
 
-// openWB's simpleAPI-over-MQTT broker only ever listens on 1883 (plaintext) or 8883
-// (TLS) — there is no custom-port case to support, so the port isn't a separate editable
-// field at all; it's derived purely from the Verbindung select at save time.
+// No editable port field — simpleAPI only ever listens on 1883/8883, derived from the
+// Verbindung select, unless a just-picked discovered broker set an exact one (one-shot;
+// see renderBrokerResults).
+let pendingDiscoveredPort = null;
+
 function mqttPortForCurrentSelection() {
+  if (pendingDiscoveredPort !== null) {
+    const port = pendingDiscoveredPort;
+    pendingDiscoveredPort = null;
+    return port;
+  }
   return document.getElementById("mqtt_use_tls").value === "true" ? 8883 : 1883;
 }
 
@@ -190,16 +197,16 @@ function renderBrokerResults(brokers) {
   status.innerHTML = brokers
     .map(
       (b) =>
-        `<button type="button" class="secondary broker-pick" data-host="${escapeHtml(b.host)}">${escapeHtml(b.host)} verwenden</button>`
+        `<button type="button" class="secondary broker-pick" data-host="${escapeHtml(b.host)}" data-port="${b.port}">${escapeHtml(b.host)}:${b.port} verwenden</button>`
     )
     .join(" ");
   status.querySelectorAll(".broker-pick").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.getElementById("mqtt_host").value = btn.dataset.host;
-      // The scan only ever verifies a broker over plaintext MQTT (see
-      // broker_discovery.cpp's VerifyOpenwbBroker) — never TLS — so anything it finds is
-      // reachable unencrypted on 1883; mqttPortForCurrentSelection() picks that up.
+      // Always verified unencrypted, but mDNS can report a non-default port — carry
+      // that exact value through instead of assuming 1883.
       document.getElementById("mqtt_use_tls").value = "false";
+      pendingDiscoveredPort = parseInt(btn.dataset.port, 10);
       applyAllFieldToggles();
       // Saves the whole form, not just the broker fields — same as the main
       // "Speichern & Neustart" button, just triggered here instead of requiring a
@@ -268,10 +275,8 @@ async function loadDiscoveredChargepoints() {
     .join("");
 }
 
-// openWB's user_management_active is readable anonymously even when it's on, but a
-// denied simpleAPI subscribe just delivers nothing — no error to detect "wrong role"
-// from. This can only catch the "no credentials at all" case; a configured but
-// insufficiently-privileged user is invisible to the device, see the manual.
+// Only catches "no credentials at all" — a configured but insufficiently-privileged
+// user is invisible from here (denied subscribes just deliver nothing), see the manual.
 function updateUserManagementWarning(global) {
   const warning = document.getElementById("user-management-warning");
   const hasUsername = document.getElementById("mqtt_username").value.trim() !== "";

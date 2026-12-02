@@ -736,8 +736,7 @@ void OnMessage(char* topic, uint8_t* payload_bytes, unsigned int length) {
 void Subscribe() {
     const config::AppConfig& cfg = config::Store().Get();
 
-    // Battery has no simpleAPI total-across-components topic yet (only PV does, as of
-    // this writing) — switch this one too once that lands.
+    // Battery has no simpleAPI total topic yet (only PV does) — switch once it lands.
     g_mqtt.subscribe("openWB/simpleAPI/pv/total/get/power");
     g_mqtt.subscribe("openWB/bat/get/power");
     g_mqtt.subscribe("openWB/bat/get/soc");

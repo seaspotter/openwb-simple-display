@@ -111,9 +111,9 @@ inline void ParseLogPayload(const char* payload, ChargepointStatus& out) {
 // Parses one of the global (non-chargepoint) topics this project subscribes to.
 inline bool ParseGlobalTopic(const char* topic, const char* payload, GlobalStatus& out) {
     if (strcmp(topic, "openWB/simpleAPI/pv/total/get/power") == 0) {
-        out.pv_power_w = -static_cast<float>(atof(payload)); // negative while generating,
-        // same raw sign convention as the underlying per-component topics this is summed
-        // from — simpleAPI's total aggregation doesn't transform it
+        // negative while generating — simpleAPI's total sums the raw per-component
+        // values unchanged, so the sign carries through.
+        out.pv_power_w = -static_cast<float>(atof(payload));
     } else if (strcmp(topic, "openWB/bat/get/power") == 0) {
         out.battery_power_w = static_cast<float>(atof(payload));
     } else if (strcmp(topic, "openWB/bat/get/soc") == 0) {

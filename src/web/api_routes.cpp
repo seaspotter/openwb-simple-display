@@ -304,9 +304,8 @@ bool HandleSetWebUiPin(AsyncWebServerRequest* request, JsonVariant& json) {
     if (!CheckAuth(request)) return false;
     JsonObject body = json.as<JsonObject>();
     const char* new_pin = body["pin"] | "";
-    // The on-device keypad (ui::RequirePin) can only ever enter digits — a PIN
-    // containing anything else, set here from a full keyboard, would lock the user out
-    // of the on-device WiFi-reset prompt with no way back short of reflashing.
+    // Server-side enforcement of the same digits-only constraint the web form's
+    // pattern="[0-9]*" already suggests, since that's only a client-side hint.
     for (const char* p = new_pin; *p != '\0'; ++p) {
         if (!std::isdigit(static_cast<unsigned char>(*p))) {
             request->send(400, "application/json", "{\"error\":\"PIN darf nur aus Ziffern bestehen\"}");
