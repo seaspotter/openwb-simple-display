@@ -93,10 +93,11 @@ void test_log_payload_missing_field_defaults_to_zero() {
     TEST_ASSERT_EQUAL_FLOAT(0.0f, status.energy_charged_wh);
 }
 
-// openWB/pv/get/power is negative while generating; this project negates it back.
+// openWB/simpleAPI/pv/total/get/power is negative while generating; this project negates
+// it back (same sign convention as the raw per-component topics it's summed from).
 void test_pv_power_is_negated_from_the_raw_topic_sign() {
     GlobalStatus global{};
-    TEST_ASSERT_TRUE(ParseGlobalTopic("openWB/pv/get/power", "-2885.0", global));
+    TEST_ASSERT_TRUE(ParseGlobalTopic("openWB/simpleAPI/pv/total/get/power", "-2885.0", global));
     TEST_ASSERT_EQUAL_FLOAT(2885.0f, global.pv_power_w);
 }
 
