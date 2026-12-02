@@ -9,11 +9,14 @@
 #include "openwb/openwb_mqtt.h"
 #include "state/app_state.h"
 #include "time_sync.h"
+#include "util/logging.h"
 #include "web/web_server.h"
 #include "wifi_manager.h"
 
 namespace net {
 namespace {
+
+constexpr char kTag[] = "net_task";
 
 QueueHandle_t g_command_queue = nullptr;
 QueueHandle_t g_result_queue = nullptr;
@@ -186,13 +189,42 @@ void NetTask(void* /*param*/) {
     }
 }
 
+// Deletes and nulls out whichever of the two queues actually got created, called on
+// every Init() failure path below. Without this, a queue that was created but then never
+// fed by a running NetTask would leave EnqueueCommand()'s own null-check passing - it
+// would accept a command into a queue nothing will ever drain, reporting success for a
+// request that's actually silently lost - and the FreeRTOS allocation behind it would sit
+// reserved out of the heap for the rest of boot either way.
+void CleanUpQueues() {
+    if (g_command_queue != nullptr) {
+        vQueueDelete(g_command_queue);
+        g_command_queue = nullptr;
+    }
+    if (g_result_queue != nullptr) {
+        vQueueDelete(g_result_queue);
+        g_result_queue = nullptr;
+    }
+}
+
 } // namespace
 
 void Init() {
     g_command_queue = xQueueCreate(8, sizeof(CommandRequest));
     g_result_queue = xQueueCreate(8, sizeof(state::CommandResult));
+    if (g_command_queue == nullptr || g_result_queue == nullptr) {
+        // NetTask's own loop body calls xQueueReceive/xQueueSend on these unconditionally
+        // with no null check, which is undefined behavior on a null handle - so the task
+        // must not start at all if either queue failed, rather than starting and
+        // immediately hitting that.
+        util::LogError(kTag, "command/result queue creation failed (out of memory?), net task not started");
+        CleanUpQueues();
+        return;
+    }
 
-    xTaskCreatePinnedToCore(NetTask, "net", 8192, nullptr, 1, &g_task_handle, 0);
+    if (xTaskCreatePinnedToCore(NetTask, "net", 8192, nullptr, 1, &g_task_handle, 0) != pdPASS) {
+        util::LogError(kTag, "net task creation failed (out of memory?)");
+        CleanUpQueues();
+    }
 }
 
 bool EnqueueCommand(const CommandRequest& request) {
