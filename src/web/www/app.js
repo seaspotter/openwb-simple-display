@@ -51,6 +51,7 @@ async function loadConfig() {
   document.getElementById("mqtt_host").value = cfg.mqtt_host || "";
   document.getElementById("mqtt_username").value = cfg.mqtt_username || "";
   document.getElementById("mqtt_use_tls").value = String(cfg.mqtt_use_tls);
+  currentMqttPort = cfg.mqtt_port;
   document.getElementById("chargepoint_ids").value = (cfg.chargepoint_ids || []).join(", ");
   // The common first-setup gap: a broker is saved, but no chargepoint has been picked
   // yet — that's always two separate saves (chargepoints only appear once the device
@@ -108,16 +109,19 @@ const kFieldToggles = [
 
 // No editable port field — simpleAPI only ever listens on 1883/8883, derived from the
 // Verbindung select, unless a just-picked discovered broker set an exact one (one-shot;
-// see renderBrokerResults).
+// see renderBrokerResults). currentMqttPort carries that (or the already-saved port)
+// through later saves that don't touch the broker fields at all — without it, e.g.
+// saving a brightness change would silently flip a discovered non-default port back to
+// 1883/8883.
 let pendingDiscoveredPort = null;
+let currentMqttPort = null;
 
 function mqttPortForCurrentSelection() {
   if (pendingDiscoveredPort !== null) {
-    const port = pendingDiscoveredPort;
+    currentMqttPort = pendingDiscoveredPort;
     pendingDiscoveredPort = null;
-    return port;
   }
-  return document.getElementById("mqtt_use_tls").value === "true" ? 8883 : 1883;
+  return currentMqttPort;
 }
 
 function applyFieldToggle(toggle) {
@@ -133,6 +137,11 @@ function applyAllFieldToggles() {
 function initFieldToggles() {
   kFieldToggles.forEach((toggle) => {
     document.getElementById(toggle.select).addEventListener("change", () => applyFieldToggle(toggle));
+  });
+  // Manually switching Verschlüsselung (not picking a discovered broker, which sets
+  // pendingDiscoveredPort instead) moves the port to that choice's standard one.
+  document.getElementById("mqtt_use_tls").addEventListener("change", (e) => {
+    currentMqttPort = e.target.value === "true" ? 8883 : 1883;
   });
 }
 
@@ -277,10 +286,15 @@ async function loadDiscoveredChargepoints() {
 
 // Only catches "no credentials at all" — a configured but insufficiently-privileged
 // user is invisible from here (denied subscribes just deliver nothing), see the manual.
+// Deliberately doesn't require global.valid: that flag tracks energy data, which is
+// exactly what a denied subscribe prevents from ever arriving — requiring it here would
+// make the warning unreachable in the one case it exists to explain. The security/
+// diagnostic topics it reads are readable anonymously even when user management blocks
+// everything else (see GlobalStatus's comment), so they're available regardless.
 function updateUserManagementWarning(global) {
   const warning = document.getElementById("user-management-warning");
   const hasUsername = document.getElementById("mqtt_username").value.trim() !== "";
-  warning.hidden = !(global && global.valid && global.openwb_user_management_active && !hasUsername);
+  warning.hidden = !(global && global.openwb_user_management_active && !hasUsername);
 }
 
 async function loadStatus() {
