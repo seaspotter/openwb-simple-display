@@ -129,7 +129,10 @@ lv_obj_t* CreateStatusBar(lv_obj_t* parent) {
                                                   colors.battery);
     bar_widgets->battery_label = lv_label_create(bar_widgets->battery_group);
     lv_obj_set_style_text_font(bar_widgets->battery_label, &font_sans_14, LV_PART_MAIN);
-    lv_obj_set_style_text_color(bar_widgets->battery_label, colors.battery, LV_PART_MAIN);
+    // Icon carries the battery color; the value stays the normal text color — same
+    // split the flow-bar legend uses (ApplySortedSlots only colors its icon labels),
+    // which keeps it legible regardless of theme instead of yellow-on-light-grey.
+    lv_obj_set_style_text_color(bar_widgets->battery_label, colors.text, LV_PART_MAIN);
     lv_obj_add_flag(bar_widgets->battery_group, LV_OBJ_FLAG_HIDDEN);
 
     bar_widgets->issue_icon = CreateIconLabel(icons_row, icon::Glyph::kAlertTriangle, colors.warning,

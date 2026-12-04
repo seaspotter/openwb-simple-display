@@ -218,20 +218,18 @@
     <h3>Lademodus-Schalter</h3>
     <p>Sofort / PV / Ziel / Eco / Stop — Antippen wechselt den Lademodus sofort.</p>
     <h3>Statistikzeile</h3>
-    <p>Bis zu sechs Werte, von links nach rechts jeweils an fester Position (Werte ohne
-      Inhalt bleiben als leere Lücke bestehen, damit die anderen nicht wandern):</p>
-    <p><strong>Leistung</strong> (unter 1000&nbsp;W in Watt, darüber in kW),
-      <strong>Phasen</strong> (z.&nbsp;B. „3~"), <strong>Strom</strong> (tatsächlich
-      gemessener Ladestrom in Ampere, nicht der eingestellte Zielwert),
-      <strong>Geladen</strong> (Energiemenge seit dem Anstecken) und
-      <strong>Reichweite</strong> (nur sichtbar während des Ladens mit einem Wert über 0;
-      die seit dem Anstecken <em>hinzugewonnene</em> Reichweite, nicht die
-      Gesamtreichweite des Fahrzeugs) sind reiner Text, ohne eigenes Symbol. Nur
-      <strong>Ziel</strong> hat eines:</p>
+    <p><strong>Leistung</strong>, <strong>Phasen</strong> (z.&nbsp;B. „3~"),
+      <strong>Strom</strong> (tatsächlich gemessener Ladestrom in Ampere, nicht der
+      eingestellte Zielwert; „–" solange kein Strom fließt) und
+      <strong>Geladen</strong> (Energiemenge seit dem Anstecken) stehen links, fest an
+      ihrer Position, und sind reiner Text ohne eigenes Symbol.
+      <strong>Ziel</strong> steht rechtsbündig, unabhängig davon wie viel Platz die
+      anderen Werte gerade brauchen, und erscheint nur, wenn eine Ladebegrenzung (SoC
+      oder Menge) aktiv ist:</p>
     <ul class="legend">
       <li><img class="icon" src="../assets/icons/icon-goal-muted.svg" alt="" />
-        <span><strong>Ziel</strong> — nur sichtbar, wenn eine Ladebegrenzung (SoC oder
-        Menge) aktiv ist; zeigt deren Zielwert</span></li>
+        <span><strong>Ziel</strong> — zeigt den Zielwert der aktiven
+        Ladebegrenzung</span></li>
     </ul>
   </section>
 
