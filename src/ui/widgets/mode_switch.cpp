@@ -17,7 +17,11 @@ constexpr const char* kButtonMap[] = {"Sofort", "PV", "Ziel", "Eco", "Stop", ""}
 constexpr uint32_t kPendingModeTimeoutMs = 10000;
 
 lv_style_t g_item_default_style; // unselected: plain text, no chrome
-lv_style_t g_item_checked_style; // selected: full pill radius
+lv_style_t g_item_checked_style; // selected: square-rounded pill
+
+// Quartz web's ModeSwitch.vue: an 8px rounded-lg bar with a 6px rounded-md selected pill
+// inside it — not a fully round capsule.
+constexpr lv_coord_t kItemRadius = 6;
 
 // screen_status.cpp's RefreshTick calls SetSelectedMode every 500ms from AppState,
 // which still reflects the old mode until openWB's own echo comes back — without this,
@@ -87,7 +91,7 @@ void EnsureStylesInitialized() {
     lv_style_set_shadow_width(&g_item_default_style, 0);
 
     lv_style_init(&g_item_checked_style);
-    lv_style_set_radius(&g_item_checked_style, LV_RADIUS_CIRCLE);
+    lv_style_set_radius(&g_item_checked_style, kItemRadius);
     lv_style_set_border_width(&g_item_checked_style, 0);
     lv_style_set_shadow_width(&g_item_checked_style, 0);
 }
@@ -105,12 +109,11 @@ lv_obj_t* CreateModeSwitch(lv_obj_t* parent, uint8_t chargepoint_id) {
     // could be consumed as the matrix trying to scroll itself, aborting the click.
     lv_obj_remove_flag(matrix, LV_OBJ_FLAG_SCROLLABLE);
     // Explicit height: lv_buttonmatrix's default is much taller than its content,
-    // which balloons the selected pill (LV_RADIUS_CIRCLE rounds to half the smaller
-    // dimension) into an oversized capsule.
+    // which would otherwise stretch the bar far beyond the compact look it's meant to have.
     lv_obj_set_size(matrix, lv_pct(100), 36);
     lv_obj_set_style_bg_opa(matrix, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_bg_color(matrix, colors.bg, LV_PART_MAIN);
-    lv_obj_set_style_radius(matrix, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    lv_obj_set_style_radius(matrix, theme::kRadiusSmall, LV_PART_MAIN);
     lv_obj_set_style_border_width(matrix, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(matrix, 3, LV_PART_MAIN);
     lv_obj_add_style(matrix, &g_item_default_style, LV_PART_ITEMS);
