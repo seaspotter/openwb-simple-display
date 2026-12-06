@@ -174,14 +174,19 @@ void HandleGetStatus(AsyncWebServerRequest* request) {
 
 void HandleGetConfig(AsyncWebServerRequest* request) {
     if (!CheckAuth(request)) return;
-    const config::AppConfig& cfg = config::Store().Get();
+    // One atomic read of config+revision, not two separate calls — see
+    // ConfigStore::GetWithRevision's own comment for why a Save() landing between two
+    // separate Get()/Revision() calls would otherwise pair a stale config with the new
+    // revision.
+    config::ConfigStore::Snapshot snapshot = config::Store().GetWithRevision();
+    const config::AppConfig& cfg = snapshot.config;
 
     JsonDocument doc;
     // Echoed back by POST /api/config to detect a save racing some other change (another
     // open tab, or an unrelated write like the on-device brightness slider) that landed
     // in between this GET and that POST — see ConfigStore::UpdateIfRevisionMatches's own
     // comment for why that can't just be caught by comparing individual fields.
-    doc["revision"] = config::Store().Revision();
+    doc["revision"] = snapshot.revision;
     doc["device_name"] = cfg.device_name;
     doc["has_web_ui_pin"] = cfg.web_ui_pin[0] != '\0';
     doc["mqtt_host"] = cfg.mqtt_host;
@@ -263,8 +268,15 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
         }
     }
 
-    config::ConfigStore::UpdateResult result =
-        config::Store().UpdateIfRevisionMatches(expected_revision, [&](config::AppConfig& c) {
+    // The save itself and, on success, cancelling any pending on-device brightness
+    // debounce both happen inside one RunLocked call — not two separate statements —
+    // so NetTask's own take-then-apply sequence for that same debounce (net_task.cpp)
+    // can't land in the gap between them. See ConfigStore::RunLocked's own comment for
+    // what that gap used to let happen: whichever side's cancel/take lost the race would
+    // go on to apply a value the other side had already superseded.
+    config::ConfigStore::UpdateResult result = config::ConfigStore::UpdateResult::kRevisionMismatch;
+    config::Store().RunLocked([&] {
+        result = config::Store().UpdateIfRevisionMatches(expected_revision, [&](config::AppConfig& c) {
         if (body["device_name"].is<const char*>())
             strlcpy(c.device_name, body["device_name"], sizeof(c.device_name));
         if (body["mqtt_host"].is<const char*>())
@@ -319,6 +331,12 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
             for (uint8_t i = 0; i < count; ++i) config::SetChargepointId(c, i, ids[i]);
             c.chargepoint_count = count;
         }
+        });
+
+        if (result != config::ConfigStore::UpdateResult::kRevisionMismatch &&
+            body["brightness_pct"].is<int>()) {
+            state::State().CancelPendingBrightnessSave();
+        }
     });
 
     if (result == config::ConfigStore::UpdateResult::kRevisionMismatch) {
@@ -336,6 +354,10 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
     }
 
     if (body["brightness_pct"].is<int>()) {
+        // The pending on-device debounce was already cancelled above, inside the same
+        // RunLocked call as the save itself — see its own comment for why that has to
+        // be one atomic step rather than two.
+        //
         // AppState updated BEFORE the hardware call, not after: ApplyScreenTimeout
         // (lvgl_port.cpp) runs on an independent 200ms timer and reads both of these —
         // doing it first means that tick never has a chance to observe "still the old
@@ -350,11 +372,6 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
         state::State().NoteTouch(millis());
         state::State().SetBacklightDimmed(false);
         board::SetBacklight(static_cast<uint8_t>(std::clamp<int>(body["brightness_pct"], 0, 100)));
-        // The Update() call above already persisted this synchronously — if an on-device
-        // slider touch from moments earlier is still sitting in its debounce window (see
-        // AppState::SetPendingBrightnessSave), it would otherwise land afterward and
-        // silently overwrite this with its own, older value.
-        state::State().CancelPendingBrightnessSave();
     }
 
     if (result == config::ConfigStore::UpdateResult::kPersistFailed) {

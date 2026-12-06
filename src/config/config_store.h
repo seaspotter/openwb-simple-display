@@ -28,6 +28,18 @@ public:
     // changes.
     AppConfig Get();
 
+    // The config and revision it had at the same instant, read under one lock hold — NOT
+    // the same as calling Get() and Revision() separately: a Save() landing in the gap
+    // between those two calls would pair a stale config with the new revision, and a
+    // caller that later submits that stale snapshot back via UpdateIfRevisionMatches
+    // would then pass the revision check and silently overwrite the save that happened
+    // in that gap. HandleGetConfig (api_routes.cpp) is exactly that caller.
+    struct Snapshot {
+        AppConfig config;
+        uint32_t revision;
+    };
+    Snapshot GetWithRevision();
+
     // Replaces the in-memory config and persists it to NVS immediately. Both the cache
     // update and the NVS write happen under one continuous lock hold (see Lock()'s own
     // comment on why this is correct, not just "safe enough"). Returns whether the NVS
@@ -88,6 +100,25 @@ public:
         bool saved = Save(updated);
         Unlock();
         return saved ? UpdateResult::kSuccess : UpdateResult::kPersistFailed;
+    }
+
+    // Runs `fn` with this store's own lock held for `fn`'s entire duration — lets a
+    // caller coordinate some OTHER resource's state (e.g. AppState's pending-brightness
+    // debounce flag) against a concurrent Save()/Update()/UpdateIfRevisionMatches so the
+    // two can't interleave. Without this, a web settings save's "persist, then cancel the
+    // pending on-device debounce" and NetTask's own "take the pending debounce, then
+    // persist it" could each run their non-locked half in the gap the other leaves open,
+    // so whichever's cancel/take lost that particular race would go on to apply a value
+    // the other side had already superseded. Both call sites take this same lock (see
+    // net_task.cpp and api_routes.cpp's HandlePostConfig) so only one of them is ever
+    // mid-sequence at a time. The mutex is recursive, so `fn` can itself call
+    // Get()/Save()/Update()/UpdateIfRevisionMatches without deadlocking against this
+    // outer hold.
+    template <typename Fn>
+    void RunLocked(Fn fn) {
+        Lock();
+        fn();
+        Unlock();
     }
 
     void ResetToDefaults();

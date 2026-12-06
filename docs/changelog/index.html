@@ -16,6 +16,26 @@
     Version steht in der Weboberfläche.
   </p>
 
+  <section class="panel" id="v0-1-19">
+    <h2>0.1.19</h2>
+    <ul>
+      <li><strong>Neu:</strong> Der Gerätename lässt sich jetzt in der Weboberfläche ändern
+        (bestimmt mDNS-Namen, Namen des WLAN-Einrichtungs-Access-Points und
+        MQTT-Client-ID). Jedes Gerät bekommt ab Werk außerdem einen zufälligen statt eines
+        für alle Geräte identischen Namens — macht Namenskonflikte zwischen mehreren
+        Geräten im selben Netzwerk sehr unwahrscheinlich; sollte es doch einmal
+        vorkommen, lässt sich der Name jetzt jederzeit selbst ändern.</li>
+      <li><strong>Fix:</strong> Ein fehlgeschlagenes Speichern der Einstellungen wurde
+        bisher teils fälschlich als erfolgreich gemeldet.</li>
+      <li><strong>Fix:</strong> Speicherte man Einstellungen gleichzeitig aus zwei
+        Browser-Tabs (oder während am Gerät selbst etwas geändert wurde, z.&nbsp;B. die
+        Helligkeit), konnte die zuletzt gespeicherte Version die andere Änderung
+        unbemerkt überschreiben. Die Weboberfläche erkennt das jetzt und zeigt eine
+        Fehlermeldung, statt den Verlust unbemerkt zu lassen.</li>
+      <li>Eine kleine Überraschung für die Adventszeit.</li>
+    </ul>
+  </section>
+
   <section class="panel" id="v0-1-18">
     <h2>0.1.18</h2>
     <ul>

@@ -97,6 +97,16 @@ void test_update_if_revision_matches_rejects_stale_revision_without_applying_mut
     TEST_ASSERT_EQUAL_UINT8(70, store.Get().brightness_pct);
 }
 
+void test_get_with_revision_returns_matching_pair() {
+    ConfigStore store;
+    store.Update([](AppConfig& c) { c.brightness_pct = 30; });
+
+    ConfigStore::Snapshot snapshot = store.GetWithRevision();
+
+    TEST_ASSERT_EQUAL_UINT8(30, snapshot.config.brightness_pct);
+    TEST_ASSERT_EQUAL_UINT32(store.Revision(), snapshot.revision);
+}
+
 int main(int /*argc*/, char** /*argv*/) {
     UNITY_BEGIN();
     RUN_TEST(test_get_returns_defaults_on_first_call);
@@ -107,5 +117,6 @@ int main(int /*argc*/, char** /*argv*/) {
     RUN_TEST(test_revision_increments_on_every_save);
     RUN_TEST(test_update_if_revision_matches_applies_and_advances_revision);
     RUN_TEST(test_update_if_revision_matches_rejects_stale_revision_without_applying_mutator);
+    RUN_TEST(test_get_with_revision_returns_matching_pair);
     return UNITY_END();
 }
