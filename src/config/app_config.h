@@ -24,10 +24,15 @@ namespace config {
 // why this was appended as a second array instead of just growing chargepoint_ids[4] in
 // place (that would have silently corrupted every already-deployed device's saved config
 // on its next OTA).
-// v11: added seasonal_decorations_enabled — informational only/no Migrate() needed, same
-// reasoning as v9/v10: a pre-v11 blob lands on this field's struct default (true), which
-// is exactly the right behavior (decorations on by default) for a device that never had
-// an opinion on this setting.
+// v11: added seasonal_decorations_enabled. Unlike v9/v10, this one DOES need explicit
+// Migrate() handling (see config_store.cpp): chargepoint_ids_extra (v10's last field)
+// happened to end at an offset the compiler was already padding up to a 4-byte boundary
+// for (the struct contains floats/uint32_t), so sizeof(AppConfig) didn't actually grow —
+// this field landed inside what used to be that trailing padding, not past the old
+// blob's stored size. The byte-prefix copy can't tell "never stored" apart from "old
+// padding, value unspecified" in that case, so a pre-v11 blob's padding byte (observed
+// as 0 in practice) silently overrode this field's struct default instead of leaving it
+// alone — confirmed on a real upgraded device before Migrate() grew this explicit fix.
 inline constexpr uint8_t kCurrentSchemaVersion = 11;
 
 enum class DarkModeSchedule : uint8_t {
