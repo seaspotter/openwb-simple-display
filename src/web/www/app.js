@@ -48,6 +48,7 @@ async function loadConfig() {
   document.getElementById("device-title").textContent = cfg.device_name;
   document.getElementById("device_name").value = cfg.device_name || "";
   currentDeviceName = cfg.device_name || "";
+  currentRevision = cfg.revision;
   document.getElementById("ota_auto_check").value = String(cfg.ota_auto_check);
   document.getElementById("ota_auto_install").value = String(cfg.ota_auto_install);
   document.getElementById("mqtt_host").value = cfg.mqtt_host || "";
@@ -120,6 +121,12 @@ const kFieldToggles = [
 // setting does, so that one case can't just reload/poll the page's own (about to go
 // stale) origin like every other save does.
 let currentDeviceName = null;
+
+// The config revision this page last loaded — sent back with every save so the device
+// can tell a stale save (this page was left open while something else, e.g. a second tab
+// or the on-device brightness slider, saved in between) apart from a fresh one. See
+// ConfigStore::UpdateIfRevisionMatches's own comment for why.
+let currentRevision = null;
 
 let pendingDiscoveredPort = null;
 let currentMqttPort = null;
@@ -372,6 +379,7 @@ function readSettingsForm() {
     .slice(0, kMaxChargepoints);
 
   const body = {
+    revision: currentRevision,
     device_name: document.getElementById("device_name").value,
     ota_auto_check: document.getElementById("ota_auto_check").value === "true",
     ota_auto_install: document.getElementById("ota_auto_install").value === "true",

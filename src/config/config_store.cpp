@@ -194,6 +194,22 @@ AppConfig ConfigStore::Get() {
     return copy;
 }
 
+uint32_t ConfigStore::Revision() {
+    Lock();
+    // Same lazy-load-on-first-access as Get(): a fresh ConfigStore's revision_ starts at 0
+    // whether or not anything has ever been saved, so a caller that never saw a prior
+    // Save() (the common case — most boots never touch /api/config at all) sees a stable,
+    // deterministic value here rather than one that depends on whether Get() happened to
+    // run first.
+    if (!loaded_) {
+        cached_ = LoadFromNvs();
+        loaded_ = true;
+    }
+    uint32_t r = revision_;
+    Unlock();
+    return r;
+}
+
 bool ConfigStore::Save(const AppConfig& new_config) {
     AppConfig to_store = new_config;
     to_store.schema_version = kCurrentSchemaVersion;
@@ -206,6 +222,7 @@ bool ConfigStore::Save(const AppConfig& new_config) {
     Lock();
     cached_ = to_store;
     loaded_ = true;
+    ++revision_;
     bool persisted = true;
 #ifndef UNIT_TEST
     Preferences prefs;
