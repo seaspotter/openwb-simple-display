@@ -24,7 +24,11 @@ namespace config {
 // why this was appended as a second array instead of just growing chargepoint_ids[4] in
 // place (that would have silently corrupted every already-deployed device's saved config
 // on its next OTA).
-inline constexpr uint8_t kCurrentSchemaVersion = 10;
+// v11: added seasonal_decorations_enabled — informational only/no Migrate() needed, same
+// reasoning as v9/v10: a pre-v11 blob lands on this field's struct default (true), which
+// is exactly the right behavior (decorations on by default) for a device that never had
+// an opinion on this setting.
+inline constexpr uint8_t kCurrentSchemaVersion = 11;
 
 enum class DarkModeSchedule : uint8_t {
     kManual = 0,       // "Darstellung" dropdown is the only thing that sets dark_mode
@@ -143,6 +147,12 @@ struct AppConfig {
     // made bigger. Appended at the very end of the struct, matching this file's own
     // append-only convention (kCurrentSchemaVersion's comment).
     uint8_t chargepoint_ids_extra[kMaxChargepoints - 4] = {0, 0};
+
+    // Advent/Christmas corner decoration on each chargepoint card, a fairy-light strip
+    // in the status bar, and a one-shot flyover when a chargepoint starts charging — see
+    // ui/widgets/christmas_decor.h. Only ever visible within util::GetAdventInfo's season
+    // window regardless of this flag; this just lets it be turned off entirely.
+    bool seasonal_decorations_enabled = true;
 };
 
 // chargepoint_ids/chargepoint_ids_extra together hold up to kMaxChargepoints ids, split

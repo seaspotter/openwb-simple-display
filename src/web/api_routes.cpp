@@ -208,6 +208,7 @@ void HandleGetConfig(AsyncWebServerRequest* request) {
     doc["ota_auto_check"] = cfg.ota_auto_check;
     doc["ota_auto_install"] = cfg.ota_auto_install;
     doc["ota_manifest_url"] = cfg.ota_manifest_url;
+    doc["seasonal_decorations_enabled"] = cfg.seasonal_decorations_enabled;
 
     SendJson(request, doc);
 }
@@ -247,6 +248,8 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
         if (body["schedule_light_start_min"].is<int>())
             c.schedule_light_start_min = body["schedule_light_start_min"];
         if (body["show_flow_chart"].is<bool>()) c.show_flow_chart = body["show_flow_chart"];
+        if (body["seasonal_decorations_enabled"].is<bool>())
+            c.seasonal_decorations_enabled = body["seasonal_decorations_enabled"];
         if (body["sleep_schedule_enabled"].is<bool>()) c.sleep_schedule_enabled = body["sleep_schedule_enabled"];
         // Clamped (unlike the pre-existing dark-mode schedule's hour/min fields above,
         // which this project otherwise mirrors): an out-of-range value here doesn't just

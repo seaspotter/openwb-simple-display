@@ -8,6 +8,7 @@
 #include "ui/theme/theme_colors.h"
 #include "ui/theme/theme_quartz.h"
 #include "ui/ui_events.h"
+#include "ui/widgets/christmas_decor.h"
 #include "ui/widgets/format_power.h"
 #include "ui/widgets/layout_helpers.h"
 #include "ui/widgets/mode_switch.h"
@@ -22,6 +23,10 @@ constexpr float kCurrentMaxAmps = 32.0f;
 struct ChargepointCardWidgets {
     uint8_t chargepoint_id;
 
+    // Looked up by SetNameTapCallback — not safe to assume it's card's child index 0
+    // anymore now that AddCardBackgroundTree sends its own image to the back (index 0)
+    // of the card's z-order.
+    lv_obj_t* header_row;
     lv_obj_t* name_label;
     lv_obj_t* lock_icon_label;
     lv_obj_t* state_label;
@@ -44,6 +49,7 @@ struct ChargepointCardWidgets {
     lv_obj_t* stat_goal_label;
 
     bool locked = false;
+    bool was_charging = false; // edge-detects a charging start, for TriggerReindeerFlyover
     openwb::ChargeMode current_mode = openwb::ChargeMode::kStop;
 
     // Cached from the latest status, read by OnSettingsTapped when building the popup.
@@ -482,6 +488,7 @@ lv_obj_t* CreateChargepointCard(lv_obj_t* parent, uint8_t chargepoint_id) {
                            LV_FLEX_ALIGN_CENTER);
     lv_obj_set_size(header_row, lv_pct(100), LV_SIZE_CONTENT);
     lv_obj_remove_flag(header_row, LV_OBJ_FLAG_SCROLLABLE);
+    widgets->header_row = header_row;
 
     lv_obj_t* header_left = widgets::CreateGroupRow(header_row, LV_FLEX_ALIGN_START);
     widgets::CreateIconLabel(header_left, icon::Glyph::kBolt, colors.chargepoint);
@@ -626,11 +633,13 @@ lv_obj_t* CreateChargepointCard(lv_obj_t* parent, uint8_t chargepoint_id) {
     lv_obj_set_style_text_font(widgets->stat_goal_label, &font_sans_14, LV_PART_MAIN);
     lv_label_set_text(widgets->stat_goal_label, "-");
 
+    widgets::AddCardBackgroundDecor(card, status_box);
+
     return card;
 }
 
 void SetNameTapCallback(lv_obj_t* card, lv_event_cb_t cb, void* user_data) {
-    lv_obj_t* header_row = lv_obj_get_child(card, 0);
+    lv_obj_t* header_row = WidgetsOf(card)->header_row;
     // header_left (bolt icon + name) is the deeper hit-test match, so it needs the bubble
     // flag to reach header_row's handler — attaching cb directly to both was the first,
     // unreachable-by-bubbling version of this.
@@ -664,6 +673,9 @@ void RefreshChargepointCard(lv_obj_t* card, const openwb::ChargepointStatus& sta
     }
 
     lv_label_set_text(widgets->status_box_label, status.state_str[0] != '\0' ? status.state_str : state);
+
+    if (status.charging && !widgets->was_charging) widgets::TriggerReindeerFlyover();
+    widgets->was_charging = status.charging;
 
     widgets->locked = status.locked;
     char lock_utf8[4];
