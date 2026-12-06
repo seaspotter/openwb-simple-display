@@ -1,5 +1,6 @@
 #include "screen_chargepoint.h"
 
+#include <cstdlib>
 #include <cstring>
 
 #include "config/config_store.h"
@@ -19,6 +20,17 @@ namespace {
 constexpr float kCurrentStepAmps = 1.0f;
 constexpr float kCurrentMinAmps = 6.0f;
 constexpr float kCurrentMaxAmps = 32.0f;
+
+// While a chargepoint keeps charging, re-trigger the reindeer flyover every so often
+// instead of just once at the start — randomized within this range so it averages out to
+// roughly 2 flights every 5-10 minutes, per the user's own ask, rather than a fixed,
+// noticeably mechanical cadence.
+constexpr uint32_t kMinFlyoverIntervalMs = 150000; // 2.5 min
+constexpr uint32_t kMaxFlyoverIntervalMs = 300000; // 5 min
+
+uint32_t RandomFlyoverIntervalMs() {
+    return kMinFlyoverIntervalMs + static_cast<uint32_t>(rand()) % (kMaxFlyoverIntervalMs - kMinFlyoverIntervalMs);
+}
 
 struct ChargepointCardWidgets {
     uint8_t chargepoint_id;
@@ -50,6 +62,7 @@ struct ChargepointCardWidgets {
 
     bool locked = false;
     bool was_charging = false; // edge-detects a charging start, for TriggerReindeerFlyover
+    uint32_t next_flyover_due_ms = 0; // lv_tick_get() deadline for the next in-charging re-trigger
     openwb::ChargeMode current_mode = openwb::ChargeMode::kStop;
 
     // Cached from the latest status, read by OnSettingsTapped when building the popup.
@@ -674,7 +687,12 @@ void RefreshChargepointCard(lv_obj_t* card, const openwb::ChargepointStatus& sta
 
     lv_label_set_text(widgets->status_box_label, status.state_str[0] != '\0' ? status.state_str : state);
 
-    if (status.charging && !widgets->was_charging) widgets::TriggerReindeerFlyover();
+    if (status.charging) {
+        if (!widgets->was_charging || lv_tick_get() >= widgets->next_flyover_due_ms) {
+            widgets::TriggerReindeerFlyover();
+            widgets->next_flyover_due_ms = lv_tick_get() + RandomFlyoverIntervalMs();
+        }
+    }
     widgets->was_charging = status.charging;
 
     widgets->locked = status.locked;

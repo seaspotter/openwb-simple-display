@@ -49,7 +49,7 @@ void OnDotOpacityAnim(void* obj, int32_t value) {
 // just its left edge — before/after the animated move.
 constexpr lv_coord_t kFlyoverParkOffset = 260;
 constexpr uint32_t kFlyoverStartDelayMs = 1500; // "a few seconds after charging starts"
-constexpr uint32_t kFlyoverDurationMs = 2600;
+constexpr uint32_t kFlyoverDurationMs = 5200; // slower, easier-to-watch crossing
 bool g_flyover_in_flight = false;
 
 // Faint: a watermark behind the card's real content, not another illustration competing
@@ -133,7 +133,10 @@ void AddLichterketteBackground(lv_obj_t* status_bar) {
 
     lv_coord_t sag = height / 3;       // how far each wire scallop dips, scaled to fit
     lv_coord_t bulb_size = height / 3; // inside the bar's existing height — no added row
-    lv_coord_t baseline_y = (height - sag) / 2;
+    // Nudged a few pixels below dead-center — a perfectly centered wire clipped into the
+    // status bar's own top-row icons/labels (confirmed against a real device screenshot).
+    constexpr lv_coord_t kVerticalNudgeDown = 9;
+    lv_coord_t baseline_y = (height - sag) / 2 + kVerticalNudgeDown;
 
     // Same size as the bar itself, not a new row: drawn *into* the status bar's own
     // background rather than pushing the flow panel/chargepoint card down below it, per
@@ -201,7 +204,7 @@ void AddLichterketteBackground(lv_obj_t* status_bar) {
         // Lower ceiling than the corner decor's candle glow (255) — these sit behind
         // real content (clock/icons/brand label), so even at its brightest a bulb stays
         // translucent rather than fully opaque.
-        lv_anim_set_values(&a, 50, 150);
+        lv_anim_set_values(&a, 90, 220);
         lv_anim_set_duration(&a, 900);
         lv_anim_set_playback_duration(&a, 900);
         lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
