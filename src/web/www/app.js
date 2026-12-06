@@ -47,6 +47,7 @@ async function loadConfig() {
 
   document.getElementById("device-title").textContent = cfg.device_name;
   document.getElementById("device_name").value = cfg.device_name || "";
+  currentDeviceName = cfg.device_name || "";
   document.getElementById("ota_auto_check").value = String(cfg.ota_auto_check);
   document.getElementById("ota_auto_install").value = String(cfg.ota_auto_install);
   document.getElementById("mqtt_host").value = cfg.mqtt_host || "";
@@ -114,6 +115,12 @@ const kFieldToggles = [
 // through later saves that don't touch the broker fields at all — without it, e.g.
 // saving a brightness change would silently flip a discovered non-default port back to
 // 1883/8883.
+// Set by loadConfig(), compared in saveAndRestart() against the submitted value — a
+// rename changes the mDNS hostname this very page is reachable at, which no other
+// setting does, so that one case can't just reload/poll the page's own (about to go
+// stale) origin like every other save does.
+let currentDeviceName = null;
+
 let pendingDiscoveredPort = null;
 let currentMqttPort = null;
 
@@ -421,6 +428,7 @@ async function waitForDeviceThenReload(statusElementId) {
 
 async function saveAndRestart(statusElementId) {
   const body = readSettingsForm();
+  const renamed = body.device_name && body.device_name !== currentDeviceName;
   const res = await postJson("/api/config", body);
   if (!res.ok) {
     const result = await res.json().catch(() => ({}));
@@ -432,6 +440,21 @@ async function saveAndRestart(statusElementId) {
     await fetch("/api/restart", { method: "POST" });
   } catch (e) {
     // Expected: the device reboots right after responding.
+  }
+  if (renamed) {
+    // This page's own origin (whether it's the old mDNS name or an IP that happened to
+    // match) stops being a reliable way to reach the device the moment it reboots under
+    // the new name — mDNS only ever answers for the one hostname currently registered,
+    // and polling/reloading this same origin could hang forever on a browser that got
+    // here via the old name. Send the person to the new address directly instead of
+    // guessing whether the old one still works.
+    const statusEl = statusElementId ? document.getElementById(statusElementId) : null;
+    const setStatus = (msg) => (statusEl ? (statusEl.innerHTML = msg) : showToast(msg));
+    setStatus(
+      `Neustart läuft — danach erreichbar unter ` +
+        `<a href="http://${body.device_name}.local/">http://${body.device_name}.local</a>`
+    );
+    return;
   }
   waitForDeviceThenReload(statusElementId);
 }

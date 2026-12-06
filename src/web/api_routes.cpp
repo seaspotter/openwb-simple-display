@@ -221,21 +221,29 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
     }
 
     // Feeds the mDNS hostname (web_server.cpp's MDNS.begin) and the captive-portal AP SSID
-    // (wifi_manager.cpp) directly, so validated the same way a DNS label needs to be —
-    // unlike every other string field here, an invalid value wouldn't just be a cosmetic
-    // mismatch, it could make the device unreachable by name.
+    // (wifi_manager.cpp: device_name + AP_SSID_SUFFIX) directly, so validated the same way
+    // a DNS label/SSID needs to be — unlike every other string field here, an invalid
+    // value wouldn't just be a cosmetic mismatch, it could make the device unreachable by
+    // name (an SSID over 32 bytes is silently truncated by the WiFi stack when broadcast,
+    // while the on-device provisioning screen would still show the full, untruncated
+    // name — so the person can't find the AP they're told to look for).
     if (body["device_name"].is<const char*>()) {
         const char* name = body["device_name"];
         size_t len = strlen(name);
-        bool valid = len > 0 && len < sizeof(config::AppConfig::device_name);
+        constexpr size_t kMaxSsidBytes = 32;
+        constexpr size_t kMaxDeviceNameLen = kMaxSsidBytes - (sizeof(AP_SSID_SUFFIX) - 1);
+        bool valid = len > 0 && len <= kMaxDeviceNameLen && name[0] != '-' && name[len - 1] != '-';
         for (size_t i = 0; valid && i < len; ++i) {
             char ch = name[i];
             valid = std::isalnum(static_cast<unsigned char>(ch)) || ch == '-';
         }
         if (!valid) {
-            request->send(400, "application/json",
-                          "{\"success\":false,\"error\":\"Gerätename darf nur Buchstaben, Ziffern und "
-                          "Bindestriche enthalten und darf nicht leer sein\"}");
+            char msg[160];
+            snprintf(msg, sizeof(msg),
+                     "{\"success\":false,\"error\":\"Gerätename: 1-%u Zeichen, nur Buchstaben, Ziffern und "
+                     "Bindestriche (nicht am Anfang/Ende)\"}",
+                     static_cast<unsigned>(kMaxDeviceNameLen));
+            request->send(400, "application/json", msg);
             return false;
         }
     }

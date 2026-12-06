@@ -148,11 +148,12 @@
           <p>mDNS-Hostname (<code>&lt;name&gt;.local</code>) und WLAN-Name des
             Einrichtungsmodus. Bei mehreren Geräten im selben Netzwerk sollte jedes einen
             eigenen Namen bekommen, sonst sind sie unter demselben Namen nicht
-            unterscheidbar. Nur Buchstaben, Ziffern und Bindestriche. Änderung wirkt erst
-            nach „Speichern &amp; Neustart".</p>
+            unterscheidbar. 1-26 Zeichen, nur Buchstaben, Ziffern und Bindestriche (nicht am
+            Anfang/Ende). Änderung wirkt erst nach „Speichern &amp; Neustart" — die Seite
+            ist danach unter dem neuen Namen erreichbar.</p>
         </div>
-        <input id="device_name" type="text" pattern="[A-Za-z0-9-]+" maxlength="31"
-          placeholder="z.B. openwb-display-garage" />
+        <input id="device_name" type="text" pattern="[A-Za-z0-9]([A-Za-z0-9-]{0,24}[A-Za-z0-9])?"
+          maxlength="26" placeholder="z.B. openwb-display-garage" />
       </section>
 
       <section class="panel">
