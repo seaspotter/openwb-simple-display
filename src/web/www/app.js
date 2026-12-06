@@ -457,11 +457,20 @@ async function saveAndRestart(statusElementId) {
     // here via the old name. Send the person to the new address directly instead of
     // guessing whether the old one still works.
     const statusEl = statusElementId ? document.getElementById(statusElementId) : null;
-    const setStatus = (msg) => (statusEl ? (statusEl.innerHTML = msg) : showToast(msg));
-    setStatus(
-      `Neustart läuft — danach erreichbar unter ` +
-        `<a href="http://${body.device_name}.local/">http://${body.device_name}.local</a>`
-    );
+    const url = `http://${body.device_name}.local/`;
+    if (statusEl) {
+      // Built with DOM calls rather than innerHTML: device_name is server-validated to
+      // alnum+hyphen by the time a save succeeds, but innerHTML with any interpolated
+      // value is an XSS anti-pattern regardless — textContent/createElement can't execute
+      // whatever ends up in the string.
+      statusEl.textContent = "Neustart läuft — danach erreichbar unter ";
+      const link = document.createElement("a");
+      link.href = url;
+      link.textContent = url;
+      statusEl.appendChild(link);
+    } else {
+      showToast(`Neustart läuft — danach erreichbar unter ${url}`);
+    }
     return;
   }
   waitForDeviceThenReload(statusElementId);
