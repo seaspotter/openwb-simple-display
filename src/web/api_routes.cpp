@@ -268,8 +268,15 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
         }
     }
 
-    config::ConfigStore::UpdateResult result =
-        config::Store().UpdateIfRevisionMatches(expected_revision, [&](config::AppConfig& c) {
+    // The save itself and, on success, cancelling any pending on-device brightness
+    // debounce both happen inside one RunLocked call — not two separate statements —
+    // so NetTask's own take-then-apply sequence for that same debounce (net_task.cpp)
+    // can't land in the gap between them. See ConfigStore::RunLocked's own comment for
+    // what that gap used to let happen: whichever side's cancel/take lost the race would
+    // go on to apply a value the other side had already superseded.
+    config::ConfigStore::UpdateResult result = config::ConfigStore::UpdateResult::kRevisionMismatch;
+    config::Store().RunLocked([&] {
+        result = config::Store().UpdateIfRevisionMatches(expected_revision, [&](config::AppConfig& c) {
         if (body["device_name"].is<const char*>())
             strlcpy(c.device_name, body["device_name"], sizeof(c.device_name));
         if (body["mqtt_host"].is<const char*>())
@@ -324,6 +331,12 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
             for (uint8_t i = 0; i < count; ++i) config::SetChargepointId(c, i, ids[i]);
             c.chargepoint_count = count;
         }
+        });
+
+        if (result != config::ConfigStore::UpdateResult::kRevisionMismatch &&
+            body["brightness_pct"].is<int>()) {
+            state::State().CancelPendingBrightnessSave();
+        }
     });
 
     if (result == config::ConfigStore::UpdateResult::kRevisionMismatch) {
@@ -341,18 +354,10 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
     }
 
     if (body["brightness_pct"].is<int>()) {
-        // Cancelled first, before any hardware call below — not just before the NEXT
-        // statement, but before the ones that follow it too. NetTask's own debounced
-        // save (net_task.cpp) takes the pending flag and applies it as two separate
-        // steps with no shared lock between them and this request; the longer anything
-        // else runs here first, the bigger the window for that take-then-apply sequence
-        // to land in between and silently overwrite the brightness this request just
-        // persisted (the UpdateIfRevisionMatches() call above already did that) with a
-        // stale debounced value. board::SetBacklight() in particular is a real hardware
-        // call (I2C/PWM register writes), not a cheap one — cancelling after it, like
-        // this used to, left that whole call sitting inside the race window for no
-        // reason.
-        state::State().CancelPendingBrightnessSave();
+        // The pending on-device debounce was already cancelled above, inside the same
+        // RunLocked call as the save itself — see its own comment for why that has to
+        // be one atomic step rather than two.
+        //
         // AppState updated BEFORE the hardware call, not after: ApplyScreenTimeout
         // (lvgl_port.cpp) runs on an independent 200ms timer and reads both of these —
         // doing it first means that tick never has a chance to observe "still the old

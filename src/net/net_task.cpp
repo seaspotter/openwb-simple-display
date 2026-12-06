@@ -179,11 +179,20 @@ void NetTask(void* /*param*/) {
             xQueueSend(g_result_queue, &result, 0);
         }
 
-        uint8_t pending_brightness;
-        if (state::State().TryTakePendingBrightnessSave(now, kBrightnessSaveDebounceMs, &pending_brightness)) {
-            config::Store().Update(
-                [pending_brightness](config::AppConfig& c) { c.brightness_pct = pending_brightness; });
-        }
+        // Taking the pending flag and applying it both happen under ConfigStore's own
+        // lock (see RunLocked's own comment) so this can't interleave with a web
+        // settings save's "persist, then cancel the pending flag" — whichever of the two
+        // acquires this lock first runs to completion (including, for the web side, its
+        // own cancel call) before the other can even check the flag.
+        config::Store().RunLocked([&] {
+            uint8_t pending_brightness;
+            if (state::State().TryTakePendingBrightnessSave(now, kBrightnessSaveDebounceMs,
+                                                              &pending_brightness)) {
+                config::Store().Update([pending_brightness](config::AppConfig& c) {
+                    c.brightness_pct = pending_brightness;
+                });
+            }
+        });
 
         vTaskDelay(pdMS_TO_TICKS(50));
     }
