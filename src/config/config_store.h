@@ -28,6 +28,18 @@ public:
     // changes.
     AppConfig Get();
 
+    // The config and revision it had at the same instant, read under one lock hold — NOT
+    // the same as calling Get() and Revision() separately: a Save() landing in the gap
+    // between those two calls would pair a stale config with the new revision, and a
+    // caller that later submits that stale snapshot back via UpdateIfRevisionMatches
+    // would then pass the revision check and silently overwrite the save that happened
+    // in that gap. HandleGetConfig (api_routes.cpp) is exactly that caller.
+    struct Snapshot {
+        AppConfig config;
+        uint32_t revision;
+    };
+    Snapshot GetWithRevision();
+
     // Replaces the in-memory config and persists it to NVS immediately. Both the cache
     // update and the NVS write happen under one continuous lock hold (see Lock()'s own
     // comment on why this is correct, not just "safe enough"). Returns whether the NVS

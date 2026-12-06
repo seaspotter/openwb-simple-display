@@ -174,14 +174,19 @@ void HandleGetStatus(AsyncWebServerRequest* request) {
 
 void HandleGetConfig(AsyncWebServerRequest* request) {
     if (!CheckAuth(request)) return;
-    const config::AppConfig& cfg = config::Store().Get();
+    // One atomic read of config+revision, not two separate calls — see
+    // ConfigStore::GetWithRevision's own comment for why a Save() landing between two
+    // separate Get()/Revision() calls would otherwise pair a stale config with the new
+    // revision.
+    config::ConfigStore::Snapshot snapshot = config::Store().GetWithRevision();
+    const config::AppConfig& cfg = snapshot.config;
 
     JsonDocument doc;
     // Echoed back by POST /api/config to detect a save racing some other change (another
     // open tab, or an unrelated write like the on-device brightness slider) that landed
     // in between this GET and that POST — see ConfigStore::UpdateIfRevisionMatches's own
     // comment for why that can't just be caught by comparing individual fields.
-    doc["revision"] = config::Store().Revision();
+    doc["revision"] = snapshot.revision;
     doc["device_name"] = cfg.device_name;
     doc["has_web_ui_pin"] = cfg.web_ui_pin[0] != '\0';
     doc["mqtt_host"] = cfg.mqtt_host;
@@ -336,6 +341,18 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
     }
 
     if (body["brightness_pct"].is<int>()) {
+        // Cancelled first, before any hardware call below — not just before the NEXT
+        // statement, but before the ones that follow it too. NetTask's own debounced
+        // save (net_task.cpp) takes the pending flag and applies it as two separate
+        // steps with no shared lock between them and this request; the longer anything
+        // else runs here first, the bigger the window for that take-then-apply sequence
+        // to land in between and silently overwrite the brightness this request just
+        // persisted (the UpdateIfRevisionMatches() call above already did that) with a
+        // stale debounced value. board::SetBacklight() in particular is a real hardware
+        // call (I2C/PWM register writes), not a cheap one — cancelling after it, like
+        // this used to, left that whole call sitting inside the race window for no
+        // reason.
+        state::State().CancelPendingBrightnessSave();
         // AppState updated BEFORE the hardware call, not after: ApplyScreenTimeout
         // (lvgl_port.cpp) runs on an independent 200ms timer and reads both of these —
         // doing it first means that tick never has a chance to observe "still the old
@@ -350,11 +367,6 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
         state::State().NoteTouch(millis());
         state::State().SetBacklightDimmed(false);
         board::SetBacklight(static_cast<uint8_t>(std::clamp<int>(body["brightness_pct"], 0, 100)));
-        // The Update() call above already persisted this synchronously — if an on-device
-        // slider touch from moments earlier is still sitting in its debounce window (see
-        // AppState::SetPendingBrightnessSave), it would otherwise land afterward and
-        // silently overwrite this with its own, older value.
-        state::State().CancelPendingBrightnessSave();
     }
 
     if (result == config::ConfigStore::UpdateResult::kPersistFailed) {

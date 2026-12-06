@@ -93,18 +93,21 @@ AppConfig ConfigStore::LoadFromNvs() {
         // name someone already chose, same guarantee as the "nothing saved yet" check it
         // replaces.
         //
-        // Base36 (0-9, a-z), not hex: with only 4 characters to spend before the result
-        // risks exceeding the captive-portal AP SSID's 32-byte limit once AP_SSID_SUFFIX
-        // is appended (see api_routes.cpp's device_name validator, which enforces that
-        // same limit on names people type in), base36 packs ~20.8 bits into those 4
-        // characters (36^4) versus hex's 16 bits (16^4) — meaningfully fewer factory-
-        // default collisions between two units whose MACs happen to share their low bits,
-        // for free, in the same visible length.
+        // Base36 (0-9, a-z), not hex: PROJECT_NAME (21 chars) plus this suffix must still
+        // fit the captive-portal AP SSID's 32-byte limit once AP_SSID_SUFFIX is appended
+        // (see api_routes.cpp's device_name validator, which enforces that same limit on
+        // names people type in) — exactly 5 bytes of budget left, no more, no less. Spent
+        // on 5 base36 digits with no separating hyphen (rather than 4 digits plus a
+        // leading "-") for the full 36^5 (~60.5M) combinations that budget can hold,
+        // instead of 36^4 (~1.68M) — a ~36x lower chance of two units landing on the same
+        // factory default. Not a uniqueness guarantee either way (birthday-paradox
+        // collisions are still possible across enough units), but renaming a device that
+        // does collide is just a web UI field away since device_name became configurable.
         constexpr char kBase36Alphabet[] = "0123456789abcdefghijklmnopqrstuvwxyz";
-        constexpr uint32_t kBase36Four = 36u * 36u * 36u * 36u;
-        uint32_t value = static_cast<uint32_t>(ESP.getEfuseMac() & 0xFFFFFFFF) % kBase36Four;
-        char suffix[6] = "-0000";
-        for (int i = 4; i >= 1; --i) {
+        constexpr uint32_t kBase36Five = 36u * 36u * 36u * 36u * 36u;
+        uint32_t value = static_cast<uint32_t>(ESP.getEfuseMac() & 0xFFFFFFFF) % kBase36Five;
+        char suffix[6] = "00000";
+        for (int i = 4; i >= 0; --i) {
             suffix[i] = kBase36Alphabet[value % 36];
             value /= 36;
         }
@@ -201,6 +204,17 @@ AppConfig ConfigStore::Get() {
     AppConfig copy = cached_;
     Unlock();
     return copy;
+}
+
+ConfigStore::Snapshot ConfigStore::GetWithRevision() {
+    Lock();
+    if (!loaded_) {
+        cached_ = LoadFromNvs();
+        loaded_ = true;
+    }
+    Snapshot snap{cached_, revision_};
+    Unlock();
+    return snap;
 }
 
 uint32_t ConfigStore::Revision() {
