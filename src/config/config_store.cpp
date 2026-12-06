@@ -8,6 +8,7 @@
 #include "util/logging.h"
 
 #ifndef UNIT_TEST
+#include <Arduino.h>
 #include <Preferences.h>
 #endif
 
@@ -75,6 +76,39 @@ AppConfig ConfigStore::LoadFromNvs() {
                                               // complete, fresh DefaultConfig()
         }
         prefs.end();
+    }
+
+    if (strcmp(loaded.device_name, PROJECT_NAME) == 0) {
+        // device_name's compiled-in struct default (app_config.h) is the literal
+        // PROJECT_NAME string, identical across every unit — harmless for one device, but
+        // every out-of-the-box unit then claims the same mDNS hostname and the same
+        // captive-portal AP SSID, which is genuinely ambiguous the moment a second one
+        // joins the same network or needs provisioning at the same time. Appended here,
+        // not baked into the struct default itself (which can't read the chip's own MAC
+        // at compile time). Gated on the loaded name still being exactly that literal
+        // default, not on "nothing in NVS at all" — a device upgrading from firmware
+        // older than this fix can already have WiFi/MQTT/etc. saved while device_name
+        // itself was never anything but this same compiled-in default, and still needs
+        // the suffix; comparing the name itself also means this can never override a
+        // name someone already chose, same guarantee as the "nothing saved yet" check it
+        // replaces.
+        //
+        // Base36 (0-9, a-z), not hex: with only 4 characters to spend before the result
+        // risks exceeding the captive-portal AP SSID's 32-byte limit once AP_SSID_SUFFIX
+        // is appended (see api_routes.cpp's device_name validator, which enforces that
+        // same limit on names people type in), base36 packs ~20.8 bits into those 4
+        // characters (36^4) versus hex's 16 bits (16^4) — meaningfully fewer factory-
+        // default collisions between two units whose MACs happen to share their low bits,
+        // for free, in the same visible length.
+        constexpr char kBase36Alphabet[] = "0123456789abcdefghijklmnopqrstuvwxyz";
+        constexpr uint32_t kBase36Four = 36u * 36u * 36u * 36u;
+        uint32_t value = static_cast<uint32_t>(ESP.getEfuseMac() & 0xFFFFFFFF) % kBase36Four;
+        char suffix[6] = "-0000";
+        for (int i = 4; i >= 1; --i) {
+            suffix[i] = kBase36Alphabet[value % 36];
+            value /= 36;
+        }
+        strlcat(loaded.device_name, suffix, sizeof(loaded.device_name));
     }
 #endif
 
@@ -169,6 +203,22 @@ AppConfig ConfigStore::Get() {
     return copy;
 }
 
+uint32_t ConfigStore::Revision() {
+    Lock();
+    // Same lazy-load-on-first-access as Get(): a fresh ConfigStore's revision_ starts at 0
+    // whether or not anything has ever been saved, so a caller that never saw a prior
+    // Save() (the common case — most boots never touch /api/config at all) sees a stable,
+    // deterministic value here rather than one that depends on whether Get() happened to
+    // run first.
+    if (!loaded_) {
+        cached_ = LoadFromNvs();
+        loaded_ = true;
+    }
+    uint32_t r = revision_;
+    Unlock();
+    return r;
+}
+
 bool ConfigStore::Save(const AppConfig& new_config) {
     AppConfig to_store = new_config;
     to_store.schema_version = kCurrentSchemaVersion;
@@ -181,6 +231,7 @@ bool ConfigStore::Save(const AppConfig& new_config) {
     Lock();
     cached_ = to_store;
     loaded_ = true;
+    ++revision_;
     bool persisted = true;
 #ifndef UNIT_TEST
     Preferences prefs;

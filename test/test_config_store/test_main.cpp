@@ -63,6 +63,40 @@ void test_reset_preserving_connection_keeps_wifi_pin_and_device_name() {
     TEST_ASSERT_EQUAL_UINT16(AppConfig{}.mqtt_port, cfg.mqtt_port);
 }
 
+void test_revision_increments_on_every_save() {
+    ConfigStore store;
+    uint32_t initial = store.Revision();
+    store.Update([](AppConfig& c) { c.brightness_pct = 10; });
+    TEST_ASSERT_EQUAL_UINT32(initial + 1, store.Revision());
+    store.Update([](AppConfig& c) { c.brightness_pct = 20; });
+    TEST_ASSERT_EQUAL_UINT32(initial + 2, store.Revision());
+}
+
+void test_update_if_revision_matches_applies_and_advances_revision() {
+    ConfigStore store;
+    uint32_t revision = store.Revision();
+    auto result = store.UpdateIfRevisionMatches(revision, [](AppConfig& c) { c.brightness_pct = 55; });
+    TEST_ASSERT_EQUAL(ConfigStore::UpdateResult::kSuccess, result);
+    TEST_ASSERT_EQUAL_UINT8(55, store.Get().brightness_pct);
+    TEST_ASSERT_EQUAL_UINT32(revision + 1, store.Revision());
+}
+
+void test_update_if_revision_matches_rejects_stale_revision_without_applying_mutator() {
+    ConfigStore store;
+    uint32_t stale_revision = store.Revision();
+    // Advances the real revision past what the caller below still thinks is current —
+    // simulates another save (a second browser tab, or an on-device change) landing in
+    // between that caller's own config load and its eventual save.
+    store.Update([](AppConfig& c) { c.brightness_pct = 70; });
+
+    auto result = store.UpdateIfRevisionMatches(stale_revision, [](AppConfig& c) { c.brightness_pct = 99; });
+
+    TEST_ASSERT_EQUAL(ConfigStore::UpdateResult::kRevisionMismatch, result);
+    // The mutator must never have run: brightness_pct still reflects the other save, not
+    // the stale caller's attempted 99.
+    TEST_ASSERT_EQUAL_UINT8(70, store.Get().brightness_pct);
+}
+
 int main(int /*argc*/, char** /*argv*/) {
     UNITY_BEGIN();
     RUN_TEST(test_get_returns_defaults_on_first_call);
@@ -70,5 +104,8 @@ int main(int /*argc*/, char** /*argv*/) {
     RUN_TEST(test_update_applies_mutator_and_persists);
     RUN_TEST(test_reset_to_defaults_discards_changes);
     RUN_TEST(test_reset_preserving_connection_keeps_wifi_pin_and_device_name);
+    RUN_TEST(test_revision_increments_on_every_save);
+    RUN_TEST(test_update_if_revision_matches_applies_and_advances_revision);
+    RUN_TEST(test_update_if_revision_matches_rejects_stale_revision_without_applying_mutator);
     return UNITY_END();
 }

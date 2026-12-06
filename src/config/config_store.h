@@ -56,6 +56,40 @@ public:
         return saved;
     }
 
+    // Bumped by every Save() (see Save()'s own comment: this tracks the in-memory cache,
+    // which changes regardless of whether the NVS write itself succeeds). Lets a caller
+    // that read Get() a while ago detect whether some *other* Save() has landed since,
+    // without comparing every single field by hand — see UpdateIfRevisionMatches(), its
+    // only real use so far.
+    uint32_t Revision();
+
+    enum class UpdateResult { kSuccess, kRevisionMismatch, kPersistFailed };
+
+    // Same as Update(), but refuses outright — without ever calling `mutator` or touching
+    // the stored config — if `expected_revision` doesn't match the current one. Exists for
+    // the web UI's settings form: it loads the config once, a person can leave the page
+    // open and editing for a while, and a second tab (or a completely unrelated change,
+    // e.g. the on-device brightness slider) saving something in between means that first
+    // tab's eventual save would otherwise silently overwrite it with its own stale
+    // snapshot of every *other* field too — Update()'s whole-struct-replace design has no
+    // way to tell "the user changed this" apart from "this is just whatever the form
+    // loaded with". The check and the read-modify-write both happen under one continuous
+    // lock hold (same reasoning as Update()'s own comment), or a second caller could pass
+    // the revision check in the gap between it and the read it's supposedly guarding.
+    template <typename Mutator>
+    UpdateResult UpdateIfRevisionMatches(uint32_t expected_revision, Mutator mutator) {
+        Lock();
+        if (expected_revision != revision_) {
+            Unlock();
+            return UpdateResult::kRevisionMismatch;
+        }
+        AppConfig updated = Get();
+        mutator(updated);
+        bool saved = Save(updated);
+        Unlock();
+        return saved ? UpdateResult::kSuccess : UpdateResult::kPersistFailed;
+    }
+
     void ResetToDefaults();
 
     // Like ResetToDefaults(), but keeps WiFi credentials, the web UI PIN, and the
@@ -89,6 +123,7 @@ private:
 
     bool loaded_ = false;
     AppConfig cached_{};
+    uint32_t revision_ = 0;
 
 #ifdef UNIT_TEST
     // No FreeRTOS on host builds (see AppState's own PortMux for the same reasoning) and

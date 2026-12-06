@@ -177,6 +177,11 @@ void HandleGetConfig(AsyncWebServerRequest* request) {
     const config::AppConfig& cfg = config::Store().Get();
 
     JsonDocument doc;
+    // Echoed back by POST /api/config to detect a save racing some other change (another
+    // open tab, or an unrelated write like the on-device brightness slider) that landed
+    // in between this GET and that POST — see ConfigStore::UpdateIfRevisionMatches's own
+    // comment for why that can't just be caught by comparing individual fields.
+    doc["revision"] = config::Store().Revision();
     doc["device_name"] = cfg.device_name;
     doc["has_web_ui_pin"] = cfg.web_ui_pin[0] != '\0';
     doc["mqtt_host"] = cfg.mqtt_host;
@@ -220,8 +225,48 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
         request->send(400, "application/json", "{\"success\":false,\"error\":\"invalid body\"}");
         return false;
     }
+    // Required, not just read-if-present like every field below: a request with no
+    // revision at all can't be distinguished from a stale page that was simply never
+    // updated to send one, which is exactly the bug this field exists to catch — see
+    // ConfigStore::UpdateIfRevisionMatches's own comment.
+    if (!body["revision"].is<uint32_t>()) {
+        request->send(400, "application/json", "{\"success\":false,\"error\":\"missing revision\"}");
+        return false;
+    }
+    uint32_t expected_revision = body["revision"];
 
-    config::Store().Update([&](config::AppConfig& c) {
+    // Feeds the mDNS hostname (web_server.cpp's MDNS.begin) and the captive-portal AP SSID
+    // (wifi_manager.cpp: device_name + AP_SSID_SUFFIX) directly, so validated the same way
+    // a DNS label/SSID needs to be — unlike every other string field here, an invalid
+    // value wouldn't just be a cosmetic mismatch, it could make the device unreachable by
+    // name (an SSID over 32 bytes is silently truncated by the WiFi stack when broadcast,
+    // while the on-device provisioning screen would still show the full, untruncated
+    // name — so the person can't find the AP they're told to look for).
+    if (body["device_name"].is<const char*>()) {
+        const char* name = body["device_name"];
+        size_t len = strlen(name);
+        constexpr size_t kMaxSsidBytes = 32;
+        constexpr size_t kMaxDeviceNameLen = kMaxSsidBytes - (sizeof(AP_SSID_SUFFIX) - 1);
+        bool valid = len > 0 && len <= kMaxDeviceNameLen && name[0] != '-' && name[len - 1] != '-';
+        for (size_t i = 0; valid && i < len; ++i) {
+            char ch = name[i];
+            valid = std::isalnum(static_cast<unsigned char>(ch)) || ch == '-';
+        }
+        if (!valid) {
+            char msg[160];
+            snprintf(msg, sizeof(msg),
+                     "{\"success\":false,\"error\":\"Gerätename: 1-%u Zeichen, nur Buchstaben, Ziffern und "
+                     "Bindestriche (nicht am Anfang/Ende)\"}",
+                     static_cast<unsigned>(kMaxDeviceNameLen));
+            request->send(400, "application/json", msg);
+            return false;
+        }
+    }
+
+    config::ConfigStore::UpdateResult result =
+        config::Store().UpdateIfRevisionMatches(expected_revision, [&](config::AppConfig& c) {
+        if (body["device_name"].is<const char*>())
+            strlcpy(c.device_name, body["device_name"], sizeof(c.device_name));
         if (body["mqtt_host"].is<const char*>())
             strlcpy(c.mqtt_host, body["mqtt_host"], sizeof(c.mqtt_host));
         if (body["mqtt_port"].is<int>())
@@ -276,6 +321,20 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
         }
     });
 
+    if (result == config::ConfigStore::UpdateResult::kRevisionMismatch) {
+        // Nothing above was ever applied — UpdateIfRevisionMatches refuses before calling
+        // its mutator at all on a mismatch (see its own comment) — so bail out before the
+        // brightness/backlight block below, which would otherwise apply a value that was
+        // never actually accepted into the stored config: hardware and cached_ would then
+        // disagree with each other the same way a failed NVS write risks (see the
+        // kPersistFailed branch's own comment), just caused by a stale submission instead
+        // of a flash error.
+        request->send(409, "application/json",
+                      "{\"success\":false,\"error\":\"Einstellungen wurden zwischenzeitlich an anderer "
+                      "Stelle geändert — bitte Seite neu laden und erneut speichern\"}");
+        return false;
+    }
+
     if (body["brightness_pct"].is<int>()) {
         // AppState updated BEFORE the hardware call, not after: ApplyScreenTimeout
         // (lvgl_port.cpp) runs on an independent 200ms timer and reads both of these —
@@ -296,6 +355,19 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
         // AppState::SetPendingBrightnessSave), it would otherwise land afterward and
         // silently overwrite this with its own, older value.
         state::State().CancelPendingBrightnessSave();
+    }
+
+    if (result == config::ConfigStore::UpdateResult::kPersistFailed) {
+        // The in-memory cache already holds the new values either way (Save()'s own
+        // comment: nothing safer to roll back to), so the brightness/backlight block
+        // above still ran — only the NVS write itself failed. Reporting success here
+        // anyway would send the person into a restart that throws all of this away:
+        // they'd see "Gespeichert — Neustart" and come back to the device's *old*
+        // config, with nothing telling them why.
+        request->send(500, "application/json",
+                      "{\"success\":false,\"error\":\"Einstellungen konnten nicht dauerhaft gespeichert "
+                      "werden (Flash-Fehler) — kein Neustart ausgeführt\"}");
+        return false;
     }
     // Caller sends the response; CheckAuth() already did on failure.
     return true;

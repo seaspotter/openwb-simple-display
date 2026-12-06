@@ -46,6 +46,9 @@ async function loadConfig() {
   const cfg = await res.json();
 
   document.getElementById("device-title").textContent = cfg.device_name;
+  document.getElementById("device_name").value = cfg.device_name || "";
+  currentDeviceName = cfg.device_name || "";
+  currentRevision = cfg.revision;
   document.getElementById("ota_auto_check").value = String(cfg.ota_auto_check);
   document.getElementById("ota_auto_install").value = String(cfg.ota_auto_install);
   document.getElementById("mqtt_host").value = cfg.mqtt_host || "";
@@ -114,6 +117,18 @@ const kFieldToggles = [
 // through later saves that don't touch the broker fields at all — without it, e.g.
 // saving a brightness change would silently flip a discovered non-default port back to
 // 1883/8883.
+// Set by loadConfig(), compared in saveAndRestart() against the submitted value — a
+// rename changes the mDNS hostname this very page is reachable at, which no other
+// setting does, so that one case can't just reload/poll the page's own (about to go
+// stale) origin like every other save does.
+let currentDeviceName = null;
+
+// The config revision this page last loaded — sent back with every save so the device
+// can tell a stale save (this page was left open while something else, e.g. a second tab
+// or the on-device brightness slider, saved in between) apart from a fresh one. See
+// ConfigStore::UpdateIfRevisionMatches's own comment for why.
+let currentRevision = null;
+
 let pendingDiscoveredPort = null;
 let currentMqttPort = null;
 
@@ -365,6 +380,8 @@ function readSettingsForm() {
     .slice(0, kMaxChargepoints);
 
   const body = {
+    revision: currentRevision,
+    device_name: document.getElementById("device_name").value,
     ota_auto_check: document.getElementById("ota_auto_check").value === "true",
     ota_auto_install: document.getElementById("ota_auto_install").value === "true",
     mqtt_host: document.getElementById("mqtt_host").value,
@@ -421,9 +438,11 @@ async function waitForDeviceThenReload(statusElementId) {
 
 async function saveAndRestart(statusElementId) {
   const body = readSettingsForm();
+  const renamed = body.device_name && body.device_name !== currentDeviceName;
   const res = await postJson("/api/config", body);
   if (!res.ok) {
-    showToast("Einstellungen konnten nicht gespeichert werden.");
+    const result = await res.json().catch(() => ({}));
+    showToast(result.error || "Einstellungen konnten nicht gespeichert werden.");
     return;
   }
   showToast("Gespeichert — Neustart...");
@@ -431,6 +450,30 @@ async function saveAndRestart(statusElementId) {
     await fetch("/api/restart", { method: "POST" });
   } catch (e) {
     // Expected: the device reboots right after responding.
+  }
+  if (renamed) {
+    // This page's own origin (whether it's the old mDNS name or an IP that happened to
+    // match) stops being a reliable way to reach the device the moment it reboots under
+    // the new name — mDNS only ever answers for the one hostname currently registered,
+    // and polling/reloading this same origin could hang forever on a browser that got
+    // here via the old name. Send the person to the new address directly instead of
+    // guessing whether the old one still works.
+    const statusEl = statusElementId ? document.getElementById(statusElementId) : null;
+    const url = `http://${body.device_name}.local/`;
+    if (statusEl) {
+      // Built with DOM calls rather than innerHTML: device_name is server-validated to
+      // alnum+hyphen by the time a save succeeds, but innerHTML with any interpolated
+      // value is an XSS anti-pattern regardless — textContent/createElement can't execute
+      // whatever ends up in the string.
+      statusEl.textContent = "Neustart läuft — danach erreichbar unter ";
+      const link = document.createElement("a");
+      link.href = url;
+      link.textContent = url;
+      statusEl.appendChild(link);
+    } else {
+      showToast(`Neustart läuft — danach erreichbar unter ${url}`);
+    }
+    return;
   }
   waitForDeviceThenReload(statusElementId);
 }
