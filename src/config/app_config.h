@@ -24,7 +24,16 @@ namespace config {
 // why this was appended as a second array instead of just growing chargepoint_ids[4] in
 // place (that would have silently corrupted every already-deployed device's saved config
 // on its next OTA).
-inline constexpr uint8_t kCurrentSchemaVersion = 10;
+// v11: added seasonal_decorations_enabled. Unlike v9/v10, this one DOES need explicit
+// Migrate() handling (see config_store.cpp): chargepoint_ids_extra (v10's last field)
+// happened to end at an offset the compiler was already padding up to a 4-byte boundary
+// for (the struct contains floats/uint32_t), so sizeof(AppConfig) didn't actually grow —
+// this field landed inside what used to be that trailing padding, not past the old
+// blob's stored size. The byte-prefix copy can't tell "never stored" apart from "old
+// padding, value unspecified" in that case, so a pre-v11 blob's padding byte (observed
+// as 0 in practice) silently overrode this field's struct default instead of leaving it
+// alone — confirmed on a real upgraded device before Migrate() grew this explicit fix.
+inline constexpr uint8_t kCurrentSchemaVersion = 11;
 
 enum class DarkModeSchedule : uint8_t {
     kManual = 0,       // "Darstellung" dropdown is the only thing that sets dark_mode
@@ -143,6 +152,12 @@ struct AppConfig {
     // made bigger. Appended at the very end of the struct, matching this file's own
     // append-only convention (kCurrentSchemaVersion's comment).
     uint8_t chargepoint_ids_extra[kMaxChargepoints - 4] = {0, 0};
+
+    // Advent/Christmas corner decoration on each chargepoint card, a fairy-light strip
+    // in the status bar, and a one-shot flyover when a chargepoint starts charging — see
+    // ui/widgets/christmas_decor.h. Only ever visible within util::GetAdventInfo's season
+    // window regardless of this flag; this just lets it be turned off entirely.
+    bool seasonal_decorations_enabled = true;
 };
 
 // chargepoint_ids/chargepoint_ids_extra together hold up to kMaxChargepoints ids, split

@@ -10,6 +10,7 @@
 #include "ui/theme/fonts/fonts.h"
 #include "ui/theme/theme_colors.h"
 #include "ui/theme/theme_quartz.h"
+#include "ui/widgets/christmas_decor.h"
 #include "ui/widgets/flow_bar.h"
 #include "ui/widgets/format_power.h"
 #include "ui/widgets/gesture_pager.h"
@@ -312,7 +313,7 @@ void ShowStatusScreen(uint8_t chargepoint_count) {
         lv_obj_set_style_pad_all(screen, 12, LV_PART_MAIN);
         lv_obj_set_style_pad_row(screen, 8, LV_PART_MAIN);
 
-        widgets::CreateStatusBar(screen);
+        widgets::AddLichterketteBackground(widgets::CreateStatusBar(screen));
 
         if (config::Store().Get().show_flow_chart) CreateGlobalPanel(screen);
 
@@ -326,7 +327,7 @@ void ShowStatusScreen(uint8_t chargepoint_count) {
         lv_obj_set_style_pad_all(screen, 12, LV_PART_MAIN);
         lv_obj_set_style_pad_row(screen, 12, LV_PART_MAIN);
 
-        widgets::CreateStatusBar(screen);
+        widgets::AddLichterketteBackground(widgets::CreateStatusBar(screen));
 
         if (config::Store().Get().show_flow_chart) CreateGlobalPanel(screen);
 
