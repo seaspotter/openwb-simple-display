@@ -46,6 +46,7 @@ async function loadConfig() {
   const cfg = await res.json();
 
   document.getElementById("device-title").textContent = cfg.device_name;
+  document.getElementById("device_name").value = cfg.device_name || "";
   document.getElementById("ota_auto_check").value = String(cfg.ota_auto_check);
   document.getElementById("ota_auto_install").value = String(cfg.ota_auto_install);
   document.getElementById("mqtt_host").value = cfg.mqtt_host || "";
@@ -364,6 +365,7 @@ function readSettingsForm() {
     .slice(0, kMaxChargepoints);
 
   const body = {
+    device_name: document.getElementById("device_name").value,
     ota_auto_check: document.getElementById("ota_auto_check").value === "true",
     ota_auto_install: document.getElementById("ota_auto_install").value === "true",
     mqtt_host: document.getElementById("mqtt_host").value,
@@ -421,7 +423,8 @@ async function saveAndRestart(statusElementId) {
   const body = readSettingsForm();
   const res = await postJson("/api/config", body);
   if (!res.ok) {
-    showToast("Einstellungen konnten nicht gespeichert werden.");
+    const result = await res.json().catch(() => ({}));
+    showToast(result.error || "Einstellungen konnten nicht gespeichert werden.");
     return;
   }
   showToast("Gespeichert — Neustart...");

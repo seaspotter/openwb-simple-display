@@ -220,7 +220,29 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
         return false;
     }
 
+    // Feeds the mDNS hostname (web_server.cpp's MDNS.begin) and the captive-portal AP SSID
+    // (wifi_manager.cpp) directly, so validated the same way a DNS label needs to be —
+    // unlike every other string field here, an invalid value wouldn't just be a cosmetic
+    // mismatch, it could make the device unreachable by name.
+    if (body["device_name"].is<const char*>()) {
+        const char* name = body["device_name"];
+        size_t len = strlen(name);
+        bool valid = len > 0 && len < sizeof(config::AppConfig::device_name);
+        for (size_t i = 0; valid && i < len; ++i) {
+            char ch = name[i];
+            valid = std::isalnum(static_cast<unsigned char>(ch)) || ch == '-';
+        }
+        if (!valid) {
+            request->send(400, "application/json",
+                          "{\"success\":false,\"error\":\"Gerätename darf nur Buchstaben, Ziffern und "
+                          "Bindestriche enthalten und darf nicht leer sein\"}");
+            return false;
+        }
+    }
+
     config::Store().Update([&](config::AppConfig& c) {
+        if (body["device_name"].is<const char*>())
+            strlcpy(c.device_name, body["device_name"], sizeof(c.device_name));
         if (body["mqtt_host"].is<const char*>())
             strlcpy(c.mqtt_host, body["mqtt_host"], sizeof(c.mqtt_host));
         if (body["mqtt_port"].is<int>())

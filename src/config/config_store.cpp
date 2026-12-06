@@ -8,6 +8,7 @@
 #include "util/logging.h"
 
 #ifndef UNIT_TEST
+#include <Arduino.h>
 #include <Preferences.h>
 #endif
 
@@ -52,11 +53,17 @@ AppConfig ConfigStore::LoadFromNvs() {
     // populated" for a fresh device (nothing stored at all, so `loaded` is already a
     // complete, current-schema AppConfig) and for UNIT_TEST (NVS compiled out below).
     size_t stored_size = sizeof(AppConfig);
+    // Distinct from stored_size, which gets reset to sizeof(AppConfig) in the "nothing
+    // stored" case too (see its own comment below) and so can't be used for this: true
+    // only when NVS had genuinely never been written to at all. Used below to uniquify
+    // device_name's compiled-in literal default.
+    bool is_fresh_device = true;
 
 #ifndef UNIT_TEST
     Preferences prefs;
     if (prefs.begin(kNamespace, /*readOnly=*/true)) {
         stored_size = prefs.getBytesLength(kBlobKey);
+        is_fresh_device = (stored_size == 0);
         if (stored_size > 0) {
             // AppConfig schema changes are append-only (new fields added at the end —
             // see kCurrentSchemaVersion's comment in app_config.h); reading only the
@@ -75,6 +82,21 @@ AppConfig ConfigStore::LoadFromNvs() {
                                               // complete, fresh DefaultConfig()
         }
         prefs.end();
+    }
+
+    if (is_fresh_device) {
+        // device_name's compiled-in struct default (app_config.h) is the literal
+        // PROJECT_NAME string, identical across every unit — harmless for one device, but
+        // every out-of-the-box unit then claims the same mDNS hostname and the same
+        // captive-portal AP SSID, which is genuinely ambiguous the moment a second one
+        // joins the same network or needs provisioning at the same time. Appended here,
+        // not baked into the struct default itself (which can't read the chip's own MAC
+        // at compile time), and only while nothing has ever been saved yet — is_fresh_device
+        // being true already implies device_name is still that literal default, so this
+        // can never override a name someone already chose.
+        char suffix[6];
+        snprintf(suffix, sizeof(suffix), "-%04x", static_cast<unsigned>(ESP.getEfuseMac() & 0xFFFF));
+        strlcat(loaded.device_name, suffix, sizeof(loaded.device_name));
     }
 #endif
 
