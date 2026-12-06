@@ -32,6 +32,38 @@ uint32_t RandomFlyoverIntervalMs() {
     return kMinFlyoverIntervalMs + static_cast<uint32_t>(rand()) % (kMaxFlyoverIntervalMs - kMinFlyoverIntervalMs);
 }
 
+// Keyed by the real MQTT chargepoint id (not a per-widget field) and kept at file scope so
+// the pacing survives a ShowStatusScreen() rebuild — ApplyDarkModeSchedule/
+// ApplySeasonalDecorSchedule (lvgl_port.cpp) can rebuild the whole screen (and every
+// ChargepointCardWidgets with it) mid-charge on their own 30s schedule tick; without this,
+// that rebuild would silently reset per-widget pacing state and fire an out-of-schedule
+// flyover the moment it next refreshes.
+struct FlyoverPacing {
+    uint8_t chargepoint_id = 0; // 0 = unused slot; openWB chargepoint ids start at 1
+    bool was_charging = false;
+    uint32_t last_flyover_ms = 0;
+    uint32_t next_interval_ms = 0; // the randomized interval chosen at the last flyover
+};
+FlyoverPacing g_flyover_pacing[config::AppConfig::kMaxChargepoints];
+
+FlyoverPacing& PacingFor(uint8_t chargepoint_id) {
+    for (auto& p : g_flyover_pacing) {
+        if (p.chargepoint_id == chargepoint_id) return p;
+    }
+    for (auto& p : g_flyover_pacing) {
+        if (p.chargepoint_id == 0) {
+            p.chargepoint_id = chargepoint_id;
+            return p;
+        }
+    }
+    // Every slot already claimed by a different id than requested — can only happen if
+    // more than kMaxChargepoints distinct ids are ever passed in, which the rest of this
+    // app already assumes can't happen (see AppConfig::kMaxChargepoints). Reusing slot 0
+    // just means that other chargepoint's own pacing resets, not a crash.
+    g_flyover_pacing[0].chargepoint_id = chargepoint_id;
+    return g_flyover_pacing[0];
+}
+
 struct ChargepointCardWidgets {
     uint8_t chargepoint_id;
 
@@ -61,8 +93,6 @@ struct ChargepointCardWidgets {
     lv_obj_t* stat_goal_label;
 
     bool locked = false;
-    bool was_charging = false; // edge-detects a charging start, for TriggerReindeerFlyover
-    uint32_t next_flyover_due_ms = 0; // lv_tick_get() deadline for the next in-charging re-trigger
     openwb::ChargeMode current_mode = openwb::ChargeMode::kStop;
 
     // Cached from the latest status, read by OnSettingsTapped when building the popup.
@@ -687,13 +717,18 @@ void RefreshChargepointCard(lv_obj_t* card, const openwb::ChargepointStatus& sta
 
     lv_label_set_text(widgets->status_box_label, status.state_str[0] != '\0' ? status.state_str : state);
 
+    FlyoverPacing& pacing = PacingFor(status.id);
     if (status.charging) {
-        if (!widgets->was_charging || lv_tick_get() >= widgets->next_flyover_due_ms) {
+        // Subtraction form, not lv_tick_get() >= deadline: wraps correctly once
+        // lv_tick_get() itself wraps (~49.7 days uptime), same as every other tick-based
+        // timer in this codebase (e.g. ui_events.cpp, screen_touch_calibration.cpp).
+        if (!pacing.was_charging || lv_tick_get() - pacing.last_flyover_ms >= pacing.next_interval_ms) {
             widgets::TriggerReindeerFlyover();
-            widgets->next_flyover_due_ms = lv_tick_get() + RandomFlyoverIntervalMs();
+            pacing.last_flyover_ms = lv_tick_get();
+            pacing.next_interval_ms = RandomFlyoverIntervalMs();
         }
     }
-    widgets->was_charging = status.charging;
+    pacing.was_charging = status.charging;
 
     widgets->locked = status.locked;
     char lock_utf8[4];
