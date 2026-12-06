@@ -176,6 +176,15 @@ void ConfigStore::Migrate(AppConfig& loaded_config, uint8_t from_version) {
         }
     }
 
+    // v11's seasonal_decorations_enabled landed inside what used to be v10's trailing
+    // struct padding (sizeof(AppConfig) didn't change — see kCurrentSchemaVersion's own
+    // comment), so the byte-prefix copy in LoadFromNvs() just carried that padding's old,
+    // unspecified value (observed as 0/false on a real device) straight into this field
+    // instead of leaving it at its struct default. Force it explicitly here instead.
+    if (from_version < 11) {
+        loaded_config.seasonal_decorations_enabled = true;
+    }
+
     loaded_config.schema_version = kCurrentSchemaVersion;
 }
 

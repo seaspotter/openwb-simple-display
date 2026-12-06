@@ -21,6 +21,7 @@
 #include "screens/screen_touch_calibration.h"
 #include "util/logging.h"
 #include "util/sun_times.h"
+#include "widgets/christmas_decor.h"
 
 namespace ui {
 namespace {
@@ -173,6 +174,27 @@ void ApplyDarkModeSchedule(ScreenMode screen_mode) {
     }
 }
 
+// IsSeasonalDecorActive() depends on the current date, which isn't known yet the first
+// time ShowStatusScreen() runs: network_ready flips (triggering ApplyScreenTransition's
+// one-shot ShowStatusScreen() call) before time_sync::Init() even starts the async SNTP
+// client (see net_task.cpp), and SNTP itself takes a few more seconds past that to
+// actually complete — so the chargepoint cards/status bar almost always get built while
+// the clock still reads the 1970 default, which IsSeasonalDecorActive() correctly treats
+// as "not Advent" (see christmas_decor.cpp's TodaysAdventInfo). Decorations are added only
+// once, at that creation time, so without this recheck they'd never appear until a reboot
+// that happened to race the clock sync differently. Same 30s recheck-and-rebuild pattern
+// as ApplyDarkModeSchedule, just keyed on the live Advent-window result instead of a
+// persisted config field.
+void ApplySeasonalDecorSchedule(ScreenMode screen_mode) {
+    static bool last_known_active = false;
+    bool active = widgets::IsSeasonalDecorActive();
+    if (active == last_known_active) return;
+    last_known_active = active;
+    if (screen_mode == ScreenMode::kStatus) {
+        screens::ShowStatusScreen(config::Store().Get().chargepoint_count);
+    }
+}
+
 void LvglTask(void* /*param*/) {
     uint32_t last_tick = millis();
     uint32_t last_timeout_check = last_tick;
@@ -219,6 +241,7 @@ void LvglTask(void* /*param*/) {
             // theme flip by at most one more 30s tick, which is inconsequential.
             if (!screens::IsTouchCalibrationActive() && !screens::IsOtaProgressActive()) {
                 ApplyDarkModeSchedule(screen_mode);
+                ApplySeasonalDecorSchedule(screen_mode);
             }
         }
 

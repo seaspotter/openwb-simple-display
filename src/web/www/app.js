@@ -70,6 +70,7 @@ async function loadConfig() {
   document.getElementById("sleep_start").value = toTimeInput(cfg.sleep_start_hour, cfg.sleep_start_min);
   document.getElementById("wake_start").value = toTimeInput(cfg.wake_start_hour, cfg.wake_start_min);
   document.getElementById("show_flow_chart").value = String(cfg.show_flow_chart);
+  document.getElementById("seasonal_decorations_enabled").value = String(cfg.seasonal_decorations_enabled);
   document.getElementById("dark_mode").value = String(cfg.dark_mode);
   document.getElementById("dark_mode_schedule").value = String(cfg.dark_mode_schedule);
   document.getElementById("schedule_light_start").value = toTimeInput(
@@ -395,6 +396,7 @@ function readSettingsForm() {
     ...parseTimeInput("sleep_start", "sleep_start_hour", "sleep_start_min"),
     ...parseTimeInput("wake_start", "wake_start_hour", "wake_start_min"),
     show_flow_chart: document.getElementById("show_flow_chart").value === "true",
+    seasonal_decorations_enabled: document.getElementById("seasonal_decorations_enabled").value === "true",
     dark_mode: document.getElementById("dark_mode").value === "true",
     dark_mode_schedule: parseInt(document.getElementById("dark_mode_schedule").value, 10),
     ...parseTimeInput("schedule_light_start", "schedule_light_start_hour", "schedule_light_start_min"),

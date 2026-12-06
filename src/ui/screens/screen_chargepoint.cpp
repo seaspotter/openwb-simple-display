@@ -1,5 +1,6 @@
 #include "screen_chargepoint.h"
 
+#include <cstdlib>
 #include <cstring>
 
 #include "config/config_store.h"
@@ -8,6 +9,7 @@
 #include "ui/theme/theme_colors.h"
 #include "ui/theme/theme_quartz.h"
 #include "ui/ui_events.h"
+#include "ui/widgets/christmas_decor.h"
 #include "ui/widgets/format_power.h"
 #include "ui/widgets/layout_helpers.h"
 #include "ui/widgets/mode_switch.h"
@@ -19,9 +21,56 @@ constexpr float kCurrentStepAmps = 1.0f;
 constexpr float kCurrentMinAmps = 6.0f;
 constexpr float kCurrentMaxAmps = 32.0f;
 
+// While a chargepoint keeps charging, re-trigger the reindeer flyover every so often
+// instead of just once at the start — randomized within this range so it averages out to
+// roughly 2 flights every 5-10 minutes, per the user's own ask, rather than a fixed,
+// noticeably mechanical cadence.
+constexpr uint32_t kMinFlyoverIntervalMs = 150000; // 2.5 min
+constexpr uint32_t kMaxFlyoverIntervalMs = 300000; // 5 min
+
+uint32_t RandomFlyoverIntervalMs() {
+    return kMinFlyoverIntervalMs + static_cast<uint32_t>(rand()) % (kMaxFlyoverIntervalMs - kMinFlyoverIntervalMs);
+}
+
+// Keyed by the real MQTT chargepoint id (not a per-widget field) and kept at file scope so
+// the pacing survives a ShowStatusScreen() rebuild — ApplyDarkModeSchedule/
+// ApplySeasonalDecorSchedule (lvgl_port.cpp) can rebuild the whole screen (and every
+// ChargepointCardWidgets with it) mid-charge on their own 30s schedule tick; without this,
+// that rebuild would silently reset per-widget pacing state and fire an out-of-schedule
+// flyover the moment it next refreshes.
+struct FlyoverPacing {
+    uint8_t chargepoint_id = 0; // 0 = unused slot; openWB chargepoint ids start at 1
+    bool was_charging = false;
+    uint32_t last_flyover_ms = 0;
+    uint32_t next_interval_ms = 0; // the randomized interval chosen at the last flyover
+};
+FlyoverPacing g_flyover_pacing[config::AppConfig::kMaxChargepoints];
+
+FlyoverPacing& PacingFor(uint8_t chargepoint_id) {
+    for (auto& p : g_flyover_pacing) {
+        if (p.chargepoint_id == chargepoint_id) return p;
+    }
+    for (auto& p : g_flyover_pacing) {
+        if (p.chargepoint_id == 0) {
+            p.chargepoint_id = chargepoint_id;
+            return p;
+        }
+    }
+    // Every slot already claimed by a different id than requested — can only happen if
+    // more than kMaxChargepoints distinct ids are ever passed in, which the rest of this
+    // app already assumes can't happen (see AppConfig::kMaxChargepoints). Reusing slot 0
+    // just means that other chargepoint's own pacing resets, not a crash.
+    g_flyover_pacing[0].chargepoint_id = chargepoint_id;
+    return g_flyover_pacing[0];
+}
+
 struct ChargepointCardWidgets {
     uint8_t chargepoint_id;
 
+    // Looked up by SetNameTapCallback — not safe to assume it's card's child index 0
+    // anymore now that AddCardBackgroundTree sends its own image to the back (index 0)
+    // of the card's z-order.
+    lv_obj_t* header_row;
     lv_obj_t* name_label;
     lv_obj_t* lock_icon_label;
     lv_obj_t* state_label;
@@ -482,6 +531,7 @@ lv_obj_t* CreateChargepointCard(lv_obj_t* parent, uint8_t chargepoint_id) {
                            LV_FLEX_ALIGN_CENTER);
     lv_obj_set_size(header_row, lv_pct(100), LV_SIZE_CONTENT);
     lv_obj_remove_flag(header_row, LV_OBJ_FLAG_SCROLLABLE);
+    widgets->header_row = header_row;
 
     lv_obj_t* header_left = widgets::CreateGroupRow(header_row, LV_FLEX_ALIGN_START);
     widgets::CreateIconLabel(header_left, icon::Glyph::kBolt, colors.chargepoint);
@@ -626,11 +676,13 @@ lv_obj_t* CreateChargepointCard(lv_obj_t* parent, uint8_t chargepoint_id) {
     lv_obj_set_style_text_font(widgets->stat_goal_label, &font_sans_14, LV_PART_MAIN);
     lv_label_set_text(widgets->stat_goal_label, "-");
 
+    widgets::AddCardBackgroundDecor(card, status_box);
+
     return card;
 }
 
 void SetNameTapCallback(lv_obj_t* card, lv_event_cb_t cb, void* user_data) {
-    lv_obj_t* header_row = lv_obj_get_child(card, 0);
+    lv_obj_t* header_row = WidgetsOf(card)->header_row;
     // header_left (bolt icon + name) is the deeper hit-test match, so it needs the bubble
     // flag to reach header_row's handler — attaching cb directly to both was the first,
     // unreachable-by-bubbling version of this.
@@ -664,6 +716,19 @@ void RefreshChargepointCard(lv_obj_t* card, const openwb::ChargepointStatus& sta
     }
 
     lv_label_set_text(widgets->status_box_label, status.state_str[0] != '\0' ? status.state_str : state);
+
+    FlyoverPacing& pacing = PacingFor(status.id);
+    if (status.charging) {
+        // Subtraction form, not lv_tick_get() >= deadline: wraps correctly once
+        // lv_tick_get() itself wraps (~49.7 days uptime), same as every other tick-based
+        // timer in this codebase (e.g. ui_events.cpp, screen_touch_calibration.cpp).
+        if (!pacing.was_charging || lv_tick_get() - pacing.last_flyover_ms >= pacing.next_interval_ms) {
+            widgets::TriggerReindeerFlyover();
+            pacing.last_flyover_ms = lv_tick_get();
+            pacing.next_interval_ms = RandomFlyoverIntervalMs();
+        }
+    }
+    pacing.was_charging = status.charging;
 
     widgets->locked = status.locked;
     char lock_utf8[4];
