@@ -84,20 +84,6 @@
       </section>
 
       <section class="panel">
-        <h2>Gerätename <button type="button" class="info-btn" data-target="info-device-name"
-          aria-label="Erklärung anzeigen">i</button></h2>
-        <div class="info-box" id="info-device-name" hidden>
-          <p>mDNS-Hostname (<code>&lt;name&gt;.local</code>) und WLAN-Name des
-            Einrichtungsmodus. Bei mehreren Geräten im selben Netzwerk sollte jedes einen
-            eigenen Namen bekommen, sonst sind sie unter demselben Namen nicht
-            unterscheidbar. Nur Buchstaben, Ziffern und Bindestriche. Änderung wirkt erst
-            nach „Speichern &amp; Neustart".</p>
-        </div>
-        <input id="device_name" type="text" pattern="[A-Za-z0-9-]+" maxlength="31"
-          placeholder="z.B. openwb-display-garage" />
-      </section>
-
-      <section class="panel">
         <h2>Sicherheit <button type="button" class="info-btn" data-target="info-security"
           aria-label="Erklärung anzeigen">i</button></h2>
         <div class="info-box" id="info-security" hidden>
@@ -153,6 +139,20 @@
           <label for="mqtt_password">Passwort (leer lassen, um aktuelles zu behalten)</label>
           <input id="mqtt_password" type="password" placeholder="unverändert" />
         </div>
+      </section>
+
+      <section class="panel">
+        <h2>Gerätename <button type="button" class="info-btn" data-target="info-device-name"
+          aria-label="Erklärung anzeigen">i</button></h2>
+        <div class="info-box" id="info-device-name" hidden>
+          <p>mDNS-Hostname (<code>&lt;name&gt;.local</code>) und WLAN-Name des
+            Einrichtungsmodus. Bei mehreren Geräten im selben Netzwerk sollte jedes einen
+            eigenen Namen bekommen, sonst sind sie unter demselben Namen nicht
+            unterscheidbar. Nur Buchstaben, Ziffern und Bindestriche. Änderung wirkt erst
+            nach „Speichern &amp; Neustart".</p>
+        </div>
+        <input id="device_name" type="text" pattern="[A-Za-z0-9-]+" maxlength="31"
+          placeholder="z.B. openwb-display-garage" />
       </section>
 
       <section class="panel">
