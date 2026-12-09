@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Generates LVGL icon fonts from the Tabler Icons (MIT) webfont. Requires lv_font_conv:
+# Generates LVGL icon fonts from the Lucide Icons (ISC) webfont. Requires lv_font_conv:
 # `npm install -g lv_font_conv`.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SOURCE_FONT="${SCRIPT_DIR}/source/tabler-icons.ttf"
+SOURCE_FONT="${SCRIPT_DIR}/source/lucide.ttf"
 OUT_DIR="${SCRIPT_DIR}/../../src/ui/theme/fonts"
 
 if [ ! -f "${SOURCE_FONT}" ]; then
@@ -12,7 +12,7 @@ if [ ! -f "${SOURCE_FONT}" ]; then
   echo "tools/icons/source/ before running this script. Not fetched automatically:" >&2
   echo "this script doesn't pull external files on its own." >&2
   echo "  curl -fsSL -o ${SOURCE_FONT} \\" >&2
-  echo "    https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.51.0/dist/fonts/tabler-icons.ttf" >&2
+  echo "    https://cdn.jsdelivr.net/npm/lucide-static@1.89.0/font/lucide.ttf" >&2
   exit 1
 fi
 
@@ -23,31 +23,34 @@ fi
 
 mkdir -p "${OUT_DIR}"
 
-# Codepoints per @tabler/icons-webfont@3.51.0's dist/tabler-icons.css; pin that version
-# if regenerating, since codepoints can shift between releases.
-#   0xEB30 sun            -> PV (Erzeugung)
-#   0xEA38 bolt           -> Netz (grid) AND Ladepunkte (chargepoints) — same shape,
+# Codepoints per lucide-static@1.89.0's font/lucide.css; pin that version if
+# regenerating, since codepoints can shift between releases. Two of these use a
+# different name than their Tabler-icons predecessor (see icon::Glyph in fonts.h,
+# which keeps our own semantic names unchanged either way): zap (was bolt),
+# triangle-alert (was alert-triangle).
+#   0xE178 sun            -> PV (Erzeugung)
+#   0xE1B4 zap            -> Netz (grid) AND Ladepunkte (chargepoints) — same shape,
 #                             different colors, matching openWB's own quartz web theme
-#   0xEA34 battery        -> Speicher (battery)
-#   0xEAC1 home           -> Hausverbrauch (home base load)
-#   0xEA97 droplet        -> Verbraucher (other consumers)
-#   0xEAB1 gauge          -> Zähler (auto-discovered extra sub-meter(s))
-#   0xEB35 target         -> "Ziel" stat column (active Ladebegrenzung target value)
-#   0xEAE1 lock-open      -> chargepoint lock button (unlocked state)
-#   0xEAE2 lock           -> chargepoint lock button (locked state)
-#   0xEB20 settings       -> future settings-gear use
-#   0xEBBB car            -> connected vehicle row
-#   0xEA06 alert-triangle -> status bar: a chargepoint has a fault
-#   0xEA71 cloud-download -> status bar: firmware update available
-#   0xEB52 wifi           -> status bar: MQTT connected
-#   0xECFA wifi-off       -> status bar: MQTT disconnected
+#   0xE053 battery        -> Speicher (battery)
+#   0xE0F5 house          -> Hausverbrauch (home base load)
+#   0xE0B4 droplet        -> Verbraucher (other consumers)
+#   0xE1BF gauge          -> Zähler (auto-discovered extra sub-meter(s))
+#   0xE180 target         -> "Ziel" stat column (active Ladebegrenzung target value)
+#   0xE10C lock-open      -> chargepoint lock button (unlocked state)
+#   0xE10B lock           -> chargepoint lock button (locked state)
+#   0xE154 settings       -> future settings-gear use
+#   0xE1D5 car            -> connected vehicle row
+#   0xE193 triangle-alert -> status bar: a chargepoint has a fault
+#   0xE089 cloud-download -> status bar: firmware update available
+#   0xE1AE wifi           -> status bar: MQTT connected
+#   0xE1AF wifi-off       -> status bar: MQTT disconnected
 lv_font_conv \
   --font "${SOURCE_FONT}" \
   --size 16 \
   --bpp 4 \
   --format lvgl \
   --no-compress \
-  --range 0xEA06,0xEA34,0xEA38,0xEA71,0xEA97,0xEAB1,0xEAC1,0xEAE1,0xEAE2,0xEB20,0xEB30,0xEB35,0xEB52,0xEBBB,0xECFA \
+  --range 0xE053,0xE089,0xE0B4,0xE0F5,0xE10B,0xE10C,0xE154,0xE178,0xE180,0xE193,0xE1AE,0xE1AF,0xE1B4,0xE1BF,0xE1D5 \
   --lv-font-name font_icons_16 \
   -o "${OUT_DIR}/font_icons_16.c"
 echo "generated font_icons_16.c"
@@ -59,7 +62,7 @@ lv_font_conv \
   --bpp 4 \
   --format lvgl \
   --no-compress \
-  --range 0xEA06,0xEA71,0xEAE1,0xEAE2,0xEB20,0xEB52,0xECFA \
+  --range 0xE089,0xE10B,0xE10C,0xE154,0xE193,0xE1AE,0xE1AF \
   --lv-font-name font_icons_24 \
   -o "${OUT_DIR}/font_icons_24.c"
 echo "generated font_icons_24.c"
