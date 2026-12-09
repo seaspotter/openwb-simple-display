@@ -534,7 +534,7 @@ lv_obj_t* CreateChargepointCard(lv_obj_t* parent, uint8_t chargepoint_id) {
     widgets->header_row = header_row;
 
     lv_obj_t* header_left = widgets::CreateGroupRow(header_row, LV_FLEX_ALIGN_START);
-    widgets::CreateIconLabel(header_left, icon::Glyph::kBolt, colors.chargepoint);
+    widgets::CreateIconLabel(header_left, icon::Glyph::kEvCharger, colors.chargepoint);
     widgets->name_label = lv_label_create(header_left);
     lv_label_set_text(widgets->name_label, "Ladepunkt");
     lv_obj_set_style_text_font(widgets->name_label, &font_sans_14_bold, LV_PART_MAIN);

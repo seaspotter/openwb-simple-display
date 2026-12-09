@@ -266,10 +266,10 @@ void RefreshTick(lv_timer_t* /*timer*/) {
 
     if (g_demand_bar != nullptr) {
         FlowItem demand_candidates[kDemandSlots] = {
-            {icon::Glyph::kBolt, colors.chargepoint, chargepoints_total_w},
+            {icon::Glyph::kEvCharger, colors.chargepoint, chargepoints_total_w},
             {icon::Glyph::kBattery, colors.battery, battery_charging_w},
             {icon::Glyph::kBolt, colors.grid, grid_export_w},
-            {icon::Glyph::kDroplet, colors.consumer, global.consumer_power_w},
+            {icon::Glyph::kPlug, colors.consumer, global.consumer_power_w},
             {icon::Glyph::kHome, colors.muted, global.home_consumption_w},
             {icon::Glyph::kGauge, colors.grid, global.meter_power_w},
         };
