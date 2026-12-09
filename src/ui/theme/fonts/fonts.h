@@ -25,13 +25,14 @@ LV_FONT_DECLARE(font_icons_24) // for touch controls (lock toggle, status bar ic
 namespace icon {
 
 enum class Glyph : uint32_t {
-    kSun = 0xE178,     // PV
-    kBolt = 0xE1B4,    // Lucide "zap" — grid AND chargepoints, same shape, different colors
-    kBattery = 0xE053, // battery
-    kHome = 0xE0F5,    // Lucide "house" — Hausverbrauch (home base load)
-    kDroplet = 0xE0B4, // Verbraucher (other consumers)
-    kGauge = 0xE1BF,   // Zähler (auto-discovered extra sub-meter(s))
-    kGoal = 0xE180,    // Lucide "target" — "Ziel" stat column (active Ladebegrenzung target)
+    kSun = 0xE178,         // PV
+    kBolt = 0xE1B4,        // Lucide "zap" — grid only (chargepoints use kEvCharger, below)
+    kBattery = 0xE053,     // battery
+    kHome = 0xE0F5,        // Lucide "house" — Hausverbrauch (home base load)
+    kPlug = 0xE37F,        // Lucide "plug" — Verbraucher (other consumers), matches Quartz
+    kEvCharger = 0xE697,   // Lucide "ev-charger" — Ladepunkte (chargepoints), matches Quartz
+    kGauge = 0xE1BF,       // Zähler (auto-discovered extra sub-meter(s))
+    kGoal = 0xE180,        // Lucide "target" — "Ziel" stat column (active Ladebegrenzung target)
     kLock = 0xE10B,
     kLockOpen = 0xE10C,
     kSettings = 0xE154,

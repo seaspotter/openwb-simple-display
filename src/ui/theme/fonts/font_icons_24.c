@@ -1,7 +1,7 @@
 /*******************************************************************************
  * Size: 24 px
  * Bpp: 4
- * Opts: --font /home/seaspotter/github/openwb-display/tools/icons/source/lucide.ttf --size 24 --bpp 4 --format lvgl --no-compress --range 0xE089,0xE10B,0xE10C,0xE154,0xE193,0xE1AE,0xE1AF --lv-font-name font_icons_24 -o /home/seaspotter/github/openwb-display/tools/icons/../../src/ui/theme/fonts/font_icons_24.c
+ * Opts: --font /tmp/tmp.rM45YLH4JF.ttf --size 24 --bpp 4 --format lvgl --no-compress --range 0xE089,0xE10B,0xE10C,0xE154,0xE193,0xE1AE,0xE1AF --lv-font-name font_icons_24 -o /home/seaspotter/github/openwb-display/tools/icons/../../src/ui/theme/fonts/font_icons_24.c
  ******************************************************************************/
 
 #ifdef LV_LVGL_H_INCLUDE_SIMPLE

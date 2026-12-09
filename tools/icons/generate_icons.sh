@@ -53,16 +53,18 @@ else
 fi
 
 # Codepoints per lucide-static@1.89.0's font/lucide.css; pin that version if
-# regenerating, since codepoints can shift between releases. Two of these use a
+# regenerating, since codepoints can shift between releases. Some of these use a
 # different name than their Tabler-icons predecessor (see icon::Glyph in fonts.h,
 # which keeps our own semantic names unchanged either way): zap (was bolt),
-# triangle-alert (was alert-triangle).
+# triangle-alert (was alert-triangle). Chargepoint and consumer icons were switched
+# from zap/droplet to ev-charger/plug to match openWB's own quartz web theme, which
+# uses those exact icons for the same concepts.
 #   0xE178 sun            -> PV (Erzeugung)
-#   0xE1B4 zap            -> Netz (grid) AND Ladepunkte (chargepoints) — same shape,
-#                             different colors, matching openWB's own quartz web theme
+#   0xE1B4 zap            -> Netz (grid)
 #   0xE053 battery        -> Speicher (battery)
 #   0xE0F5 house          -> Hausverbrauch (home base load)
-#   0xE0B4 droplet        -> Verbraucher (other consumers)
+#   0xE37F plug           -> Verbraucher (other consumers), matching Quartz
+#   0xE697 ev-charger     -> Ladepunkte (chargepoints), matching Quartz
 #   0xE1BF gauge          -> Zähler (auto-discovered extra sub-meter(s))
 #   0xE180 target         -> "Ziel" stat column (active Ladebegrenzung target value)
 #   0xE10C lock-open      -> chargepoint lock button (unlocked state)
@@ -79,7 +81,7 @@ lv_font_conv \
   --bpp 4 \
   --format lvgl \
   --no-compress \
-  --range 0xE053,0xE089,0xE0B4,0xE0F5,0xE10B,0xE10C,0xE154,0xE178,0xE180,0xE193,0xE1AE,0xE1AF,0xE1B4,0xE1BF,0xE1D5 \
+  --range 0xE053,0xE089,0xE0F5,0xE10B,0xE10C,0xE154,0xE178,0xE180,0xE193,0xE1AE,0xE1AF,0xE1B4,0xE1BF,0xE1D5,0xE37F,0xE697 \
   --lv-font-name font_icons_16 \
   -o "${OUT_DIR}/font_icons_16.c"
 echo "generated font_icons_16.c"
