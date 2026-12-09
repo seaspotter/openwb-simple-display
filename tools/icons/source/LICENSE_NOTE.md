@@ -12,18 +12,9 @@ curl -fsSL -o LICENSE \
 
 The downloaded `lucide.ttf` as published can't be read by `lv_font_conv` directly — its
 GSUB table fails to parse ("Coverage format must be 1 or 2", a bug in that release, not
-in anything specific to the icons we use). Worked around by stripping the GSUB/GPOS/GDEF
-tables before conversion (icons don't need OpenType layout/substitution features, so this
-loses nothing that matters here):
-
-```python
-from fontTools.ttLib import TTFont
-f = TTFont("lucide.ttf", lazy=True)  # lazy: avoids decompiling the broken GSUB table at all
-for tbl in ("GSUB", "GPOS", "GDEF"):
-    if tbl in f:
-        del f[tbl]
-f.save("lucide.ttf")
-```
+in anything specific to the icons we use). `tools/icons/generate_icons.sh` works around
+this itself (stripping GSUB/GPOS/GDEF into a scratch copy before conversion, via
+fontTools if available) — nothing to do here, just keep `lucide.ttf` as downloaded above.
 
 `tools/icons/generate_icons.sh` extracts a handful of specific icons (by their
 Private-Use-Area codepoint, confirmed against that version's `font/lucide.css`) into

@@ -23,6 +23,35 @@ fi
 
 mkdir -p "${OUT_DIR}"
 
+# The lucide-static webfont as published can't be read by lv_font_conv directly — its
+# GSUB table fails to parse ("Coverage format must be 1 or 2", a bug in that release, not
+# in anything specific to the icons used here). Worked around by stripping the
+# GSUB/GPOS/GDEF tables into a scratch copy before conversion (icon fonts don't need
+# OpenType layout/substitution features, so this loses nothing that matters here) — done
+# here, not left as a one-off manual step, so a maintainer who just follows this script's
+# own download instructions above doesn't immediately hit the same parse failure.
+WORK_FONT="${SOURCE_FONT}"
+if command -v python3 >/dev/null 2>&1 && python3 -c "import fontTools" >/dev/null 2>&1; then
+  SCRATCH_FONT="$(mktemp --suffix=.ttf)"
+  trap 'rm -f "${SCRATCH_FONT}"' EXIT
+  python3 - "${SOURCE_FONT}" "${SCRATCH_FONT}" <<'PYEOF'
+import sys
+from fontTools.ttLib import TTFont
+
+f = TTFont(sys.argv[1], lazy=True)  # lazy: avoids decompiling the broken GSUB table at all
+for tbl in ("GSUB", "GPOS", "GDEF"):
+    if tbl in f:
+        del f[tbl]
+f.save(sys.argv[2])
+PYEOF
+  WORK_FONT="${SCRATCH_FONT}"
+else
+  echo "Note: python3/fontTools not found — using ${SOURCE_FONT} as-is. If lv_font_conv" >&2
+  echo "fails below with a GSUB/Coverage error, install fontTools (pip install" >&2
+  echo "fonttools) and re-run, or see tools/icons/source/LICENSE_NOTE.md for the" >&2
+  echo "manual table-stripping snippet." >&2
+fi
+
 # Codepoints per lucide-static@1.89.0's font/lucide.css; pin that version if
 # regenerating, since codepoints can shift between releases. Two of these use a
 # different name than their Tabler-icons predecessor (see icon::Glyph in fonts.h,
@@ -45,7 +74,7 @@ mkdir -p "${OUT_DIR}"
 #   0xE1AE wifi           -> status bar: MQTT connected
 #   0xE1AF wifi-off       -> status bar: MQTT disconnected
 lv_font_conv \
-  --font "${SOURCE_FONT}" \
+  --font "${WORK_FONT}" \
   --size 16 \
   --bpp 4 \
   --format lvgl \
@@ -57,7 +86,7 @@ echo "generated font_icons_16.c"
 
 # 24px: lock/lock-open (the lock toggle's tap target) plus the status bar's icons.
 lv_font_conv \
-  --font "${SOURCE_FONT}" \
+  --font "${WORK_FONT}" \
   --size 24 \
   --bpp 4 \
   --format lvgl \
