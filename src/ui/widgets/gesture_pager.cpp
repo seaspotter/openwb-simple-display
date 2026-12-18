@@ -17,9 +17,24 @@ constexpr uint32_t kPageSwipeAnimMs = 80;
 constexpr lv_coord_t kDotDiameter = 8;
 constexpr lv_coord_t kDotGap = 8;
 
+uint32_t g_last_nav_tick = 0;
+bool g_has_navigated = false;
+// Set around JumpPagerTo's own call to lv_tileview_set_tile_by_index, since that fires
+// the exact same LV_EVENT_SCROLL_BEGIN a manual swipe does (lv_obj_scroll_to doesn't
+// distinguish the two) — without this, an auto-jump would count as "recent navigation"
+// and re-arm its own guard, silently swallowing another chargepoint's activity for the
+// next kAutoJumpNavGuardMs.
+bool g_suppress_nav_note = false;
+
+void NoteNavigated() {
+    g_last_nav_tick = lv_tick_get();
+    g_has_navigated = true;
+}
+
 void OnPagerScrollBegin(lv_event_t* e) {
     auto* anim = static_cast<lv_anim_t*>(lv_event_get_param(e));
     if (anim != nullptr) lv_anim_set_duration(anim, kPageSwipeAnimMs);
+    if (!g_suppress_nav_note) NoteNavigated();
 }
 
 // Tiles are added via lv_tileview_add_tile(pager, i, 0, ...) in strictly increasing i, so
@@ -90,6 +105,20 @@ void AdvancePagerFromTap(lv_event_t* e) {
     uint32_t active_index = active_tile != nullptr ? lv_obj_get_index(active_tile) : 0;
     uint32_t next = (active_index + 1) % count;
     lv_tileview_set_tile_by_index(pager, next, 0, LV_ANIM_ON);
+    NoteNavigated();
+}
+
+void JumpPagerTo(lv_obj_t* pager, uint32_t index) {
+    lv_obj_t* active_tile = lv_tileview_get_tile_active(pager);
+    uint32_t active_index = active_tile != nullptr ? lv_obj_get_index(active_tile) : 0;
+    if (active_index == index) return;
+    g_suppress_nav_note = true;
+    lv_tileview_set_tile_by_index(pager, index, 0, LV_ANIM_ON);
+    g_suppress_nav_note = false;
+}
+
+bool RecentlyNavigated(uint32_t guard_ms) {
+    return g_has_navigated && lv_tick_get() - g_last_nav_tick < guard_ms;
 }
 
 } // namespace widgets
