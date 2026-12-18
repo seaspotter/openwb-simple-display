@@ -49,9 +49,13 @@
     <ul class="feature-list">
       <li>Live-Status: PV, Netz, Speicher, Verbraucher und jeder Ladepunkt auf einen Blick</li>
       <li>Touch-Steuerung: Lademodus, Ladestrom, Ladebegrenzung, Eco-Preis, Sperren/Entsperren</li>
+      <li>Bei mehreren Ladepunkten: automatischer Wechsel zu dem, an dem gerade etwas passiert
+        (Auto angesteckt, Laden gestartet/beendet)</li>
       <li>Lokale Weboberfläche für Geräteeinstellungen, erreichbar per Browser im eigenen Netzwerk</li>
       <li>Firmware-Installation und -Updates direkt im Browser, ohne Toolchain</li>
       <li>Hell/Dunkel wahlweise fest, nach Uhrzeit oder nach Sonnenauf-/untergang — live, ohne Neustart</li>
+      <li>WLAN-Reset auch direkt am Gerät möglich (per PIN geschützt, falls gesetzt), falls die
+        Weboberfläche gerade nicht erreichbar ist</li>
     </ul>
   </section>
 
@@ -99,10 +103,11 @@
 
   <section class="panel">
     <h2>Mehrere Ladepunkte</h2>
-    <p>Bei mehr als einem konfigurierten Ladepunkt kommt ein Energiefluss-Diagramm
-      (PV, Netz, Speicher, Hausverbrauch, …) über einer wischbaren Ladepunkt-Kartenreihe
-      hinzu — jede Karte lässt sich auch einzeln per Wisch oder durch Tippen auf ihren
-      Namen erreichen.</p>
+    <p>Ein Energiefluss-Diagramm (PV, Netz, Speicher, Hausverbrauch, …) steht immer über
+      der Ladepunkt-Karte. Bei mehr als einem konfigurierten Ladepunkt wird daraus eine
+      wischbare Kartenreihe — jede Karte lässt sich auch einzeln per Wisch oder durch
+      Tippen auf ihren Namen erreichen, und das Display wechselt von selbst dorthin, wo
+      gerade ein Auto angesteckt wird oder das Laden startet oder endet.</p>
     <div class="screenshots">
       <figure>
         <img src="assets/screenshot-multi-light.png" alt="Energiefluss-Diagramm über mehreren Ladepunkten, hell" width="480" height="480" />
