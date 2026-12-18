@@ -42,6 +42,21 @@ constexpr uint32_t kNoDataHintGraceMs = 10000;
 uint32_t g_status_screen_shown_at_ms = 0;
 bool g_shown_no_data_hint = false;
 
+// nullptr when only one chargepoint is configured (no pager to jump between).
+lv_obj_t* g_pager = nullptr;
+
+// Auto-jumps the pager to whichever configured chargepoint just got activity (plugged
+// in, or started/stopped charging), so a swipe isn't needed to notice it — unless the
+// pager was just navigated manually (see kAutoJumpNavGuardMs), so it doesn't yank the
+// view away from someone mid-navigation. Needs one tick of real data per chargepoint to
+// seed g_prev_plugged/g_prev_charging before it can tell a real transition from "device
+// just booted/screen just rebuilt" (every field defaulting false would otherwise look
+// like every chargepoint simultaneously started charging).
+constexpr uint32_t kAutoJumpNavGuardMs = 60000;
+bool g_auto_jump_seeded = false;
+bool g_prev_plugged[config::AppConfig::kMaxChargepoints] = {};
+bool g_prev_charging[config::AppConfig::kMaxChargepoints] = {};
+
 // Two bars: where power comes from (PV/grid import), where it's going (chargepoints/
 // battery/grid export/Verbraucher). Each bar is a fixed set of *slots*, not fixed
 // categories — every tick, categories are sorted by magnitude (smallest left) and
@@ -225,13 +240,30 @@ void ShowNoChargepointDataHint() {
 void RefreshTick(lv_timer_t* /*timer*/) {
     float chargepoints_total_w = 0;
     bool any_chargepoint_valid = false;
+    int8_t jump_candidate = -1;
     for (uint8_t i = 0; i < g_chargepoint_cards.size(); ++i) {
         openwb::ChargepointStatus cp = state::State().GetChargepointStatus(i);
         RefreshChargepointCard(g_chargepoint_cards[i], cp);
         if (cp.valid) {
             chargepoints_total_w += cp.power_w;
             any_chargepoint_valid = true;
+
+            // Plugging in elsewhere is only interesting the moment it happens (not
+            // "still plugged in"); charging starting or stopping is interesting both
+            // ways, matching evcc-garage-display's own description of this behavior.
+            if (g_auto_jump_seeded &&
+                ((cp.plugged && !g_prev_plugged[i]) || cp.charging != g_prev_charging[i])) {
+                jump_candidate = static_cast<int8_t>(i);
+            }
         }
+        g_prev_plugged[i] = cp.plugged;
+        g_prev_charging[i] = cp.charging;
+    }
+    g_auto_jump_seeded = true;
+
+    if (jump_candidate >= 0 && g_pager != nullptr &&
+        !widgets::RecentlyNavigated(kAutoJumpNavGuardMs)) {
+        widgets::JumpPagerTo(g_pager, static_cast<uint32_t>(jump_candidate));
     }
 
     if (!g_shown_no_data_hint && !any_chargepoint_valid && !g_chargepoint_cards.empty() &&
@@ -305,6 +337,8 @@ void ShowStatusScreen(uint8_t chargepoint_count) {
     g_supply_bar = g_demand_bar = nullptr;
     for (uint8_t i = 0; i < kSupplySlots; ++i) g_supply_icon_labels[i] = g_supply_value_labels[i] = nullptr;
     for (uint8_t i = 0; i < kDemandSlots; ++i) g_demand_icon_labels[i] = g_demand_value_labels[i] = nullptr;
+    g_pager = nullptr;
+    g_auto_jump_seeded = false;
 
     if (chargepoint_count <= 1) {
         // No pager (only one card either way) — but the flow panel still shows if
@@ -334,6 +368,7 @@ void ShowStatusScreen(uint8_t chargepoint_count) {
         lv_obj_t* pager = widgets::CreateGesturePager(screen);
         lv_obj_set_width(pager, lv_pct(100));
         lv_obj_set_flex_grow(pager, 1);
+        g_pager = pager;
 
         const config::AppConfig& cfg = config::Store().Get();
         for (uint8_t i = 0; i < chargepoint_count && i < config::AppConfig::kMaxChargepoints; ++i) {

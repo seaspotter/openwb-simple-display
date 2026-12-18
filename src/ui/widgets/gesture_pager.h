@@ -19,4 +19,16 @@ lv_obj_t* CreatePageDots(lv_obj_t* parent, lv_obj_t* pager);
 // wrapping around — tap-to-advance alongside swipe (see screens::SetNameTapCallback).
 void AdvancePagerFromTap(lv_event_t* e);
 
+// Jumps straight to tile `index`, animated the same way a manual swipe is. No-op if
+// that tile is already active — callers don't need to check themselves.
+void JumpPagerTo(lv_obj_t* pager, uint32_t index);
+
+// True if any pager's active tile changed (swipe, tap-to-advance, or JumpPagerTo) less
+// than guard_ms ago — lets a caller avoid interrupting someone who just navigated. False
+// before the first navigation ever happens, not true — a naively zero-initialized
+// "last navigated at" timestamp would otherwise read as "just now" for the first
+// guard_ms of uptime. Only one pager is ever alive at a time in this app, so this isn't
+// tracked per-instance.
+bool RecentlyNavigated(uint32_t guard_ms);
+
 } // namespace widgets
