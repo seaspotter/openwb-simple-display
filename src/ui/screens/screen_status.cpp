@@ -22,9 +22,6 @@ namespace screens {
 namespace {
 
 constexpr uint32_t kRefreshIntervalMs = 500;
-// Max gap between taps for them to count toward the same triple-tap (see
-// OnGlobalPanelTapped) — generous since it's counting taps, not requiring precision.
-constexpr uint32_t kTripleTapWindowMs = 600;
 // Max pool of legend/bar slots each bar can show; how many are actually visible each
 // tick depends on how many categories are currently non-zero (see FilterNonZero).
 constexpr uint8_t kSupplySlots = 3; // PV, grid import, battery discharge
@@ -175,23 +172,14 @@ void OnPinSuccessShowWifiResetPrompt(void* /*user_data*/) { ShowWifiResetPrompt(
 // On-device fallback for when the web UI isn't reachable. A long-press was tried for
 // this before (removed, see git history) and wasn't reliable: GT911 touch coordinates
 // drift slightly during a sustained hold, which resets LVGL's long-press timer before it
-// fires. A plain tap doesn't have that problem, and counting three of them anywhere on
-// this panel sidesteps the separate issue of touch accuracy dropping off near the
-// screen's edges — this panel spans most of the screen's width, well clear of them.
-// Gated behind RequirePin, same as the web UI's own "WLAN zurücksetzen" button is —
-// otherwise physical access to the display would be an end-run around that PIN.
-void OnGlobalPanelTapped(lv_event_t* /*e*/) {
-    static uint8_t tap_count = 0;
-    static uint32_t last_tap_ms = 0;
-
-    uint32_t now = lv_tick_get();
-    if (now - last_tap_ms > kTripleTapWindowMs) tap_count = 0;
-    last_tap_ms = now;
-    if (++tap_count >= 3) {
-        tap_count = 0;
-        ui::RequirePin(OnPinSuccessShowWifiResetPrompt);
-    }
-}
+// fires. A multi-tap counting gesture was tried next and also dropped — getting several
+// independent taps to each land cleanly turned out to be far less reliable than a single
+// tap, which is all every other on-device control needs. A single tap directly on the
+// WiFi icon doesn't have either problem, and the icon already visually represents what
+// the gesture does. Gated behind RequirePin, same as the web UI's own "WLAN
+// zurücksetzen" button is — otherwise physical access to the display would be an
+// end-run around that PIN.
+void OnConnectionIconTapped(lv_event_t* /*e*/) { ui::RequirePin(OnPinSuccessShowWifiResetPrompt); }
 
 lv_obj_t* CreateGlobalPanel(lv_obj_t* parent) {
     const theme::Palette& colors = theme::Colors(config::Store().Get().dark_mode);
@@ -202,11 +190,6 @@ lv_obj_t* CreateGlobalPanel(lv_obj_t* parent) {
     lv_obj_set_style_pad_all(panel, 14, LV_PART_MAIN);
     lv_obj_set_style_pad_row(panel, 6, LV_PART_MAIN);
     lv_obj_set_size(panel, lv_pct(100), LV_SIZE_CONTENT);
-
-    // Triple-tap anywhere on this panel (legend rows and flow bars aren't themselves
-    // clickable, so LVGL always dispatches to the panel) opens the WiFi-reset prompt.
-    lv_obj_add_flag(panel, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(panel, OnGlobalPanelTapped, LV_EVENT_CLICKED, nullptr);
 
     // Bar 1: where power currently comes from.
     lv_obj_t* supply_legend = CreateLegendRow(panel);
@@ -410,7 +393,9 @@ void ShowStatusScreen(uint8_t chargepoint_count) {
         lv_obj_set_style_pad_all(screen, 12, LV_PART_MAIN);
         lv_obj_set_style_pad_row(screen, 8, LV_PART_MAIN);
 
-        widgets::AddLichterketteBackground(widgets::CreateStatusBar(screen));
+        lv_obj_t* status_bar = widgets::CreateStatusBar(screen);
+        widgets::AddLichterketteBackground(status_bar);
+        widgets::SetConnectionIconTapCallback(status_bar, OnConnectionIconTapped, nullptr);
 
         CreateGlobalPanel(screen);
 
@@ -424,7 +409,9 @@ void ShowStatusScreen(uint8_t chargepoint_count) {
         lv_obj_set_style_pad_all(screen, 12, LV_PART_MAIN);
         lv_obj_set_style_pad_row(screen, 12, LV_PART_MAIN);
 
-        widgets::AddLichterketteBackground(widgets::CreateStatusBar(screen));
+        lv_obj_t* status_bar = widgets::CreateStatusBar(screen);
+        widgets::AddLichterketteBackground(status_bar);
+        widgets::SetConnectionIconTapCallback(status_bar, OnConnectionIconTapped, nullptr);
 
         CreateGlobalPanel(screen);
 

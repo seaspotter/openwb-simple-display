@@ -105,6 +105,7 @@ lv_obj_t* CreateStatusBar(lv_obj_t* parent) {
     lv_obj_remove_flag(bar, LV_OBJ_FLAG_SCROLLABLE);
 
     auto* bar_widgets = new StatusBarWidgets{};
+    lv_obj_set_user_data(bar, bar_widgets); // looked up by SetConnectionIconTapCallback
 
     lv_obj_t* brand_label = lv_label_create(bar);
     lv_label_set_text(brand_label, "openWB");
@@ -151,6 +152,15 @@ lv_obj_t* CreateStatusBar(lv_obj_t* parent) {
     lv_obj_add_event_cb(bar, OnStatusBarDeleted, LV_EVENT_DELETE, bar_widgets);
 
     return bar;
+}
+
+void SetConnectionIconTapCallback(lv_obj_t* status_bar, lv_event_cb_t cb, void* user_data) {
+    auto* bar_widgets = static_cast<StatusBarWidgets*>(lv_obj_get_user_data(status_bar));
+    lv_obj_t* icon = bar_widgets->connection_icon;
+    lv_obj_add_flag(icon, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(icon, cb, LV_EVENT_CLICKED, user_data);
+    // Same enlarged-hit-area treatment as the lock icon/settings gear.
+    lv_obj_set_ext_click_area(icon, kIconClickAreaPad);
 }
 
 } // namespace widgets
