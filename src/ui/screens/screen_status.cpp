@@ -5,6 +5,8 @@
 #include <vector>
 
 #include "config/config_store.h"
+#include "net/wifi_manager.h"
+#include "ui/pin_prompt.h"
 #include "screen_chargepoint.h"
 #include "state/app_state.h"
 #include "ui/theme/fonts/fonts.h"
@@ -20,6 +22,9 @@ namespace screens {
 namespace {
 
 constexpr uint32_t kRefreshIntervalMs = 500;
+// Max gap between taps for them to count toward the same triple-tap (see
+// OnGlobalPanelTapped) — generous since it's counting taps, not requiring precision.
+constexpr uint32_t kTripleTapWindowMs = 600;
 // Max pool of legend/bar slots each bar can show; how many are actually visible each
 // tick depends on how many categories are currently non-zero (see FilterNonZero).
 constexpr uint8_t kSupplySlots = 3; // PV, grid import, battery discharge
@@ -120,6 +125,57 @@ lv_obj_t* CreateLegendRow(lv_obj_t* parent) {
     return legend;
 }
 
+void OnWifiResetConfirmed(lv_event_t* /*e*/) { net::ResetAndReprovision(); }
+
+// LVGL v9's lv_msgbox_add_footer_button() does not auto-dismiss the box on click —
+// without this, "Abbrechen" would do nothing and the modal would stay up forever.
+void OnWifiResetCancel(lv_event_t* e) {
+    lv_obj_t* mbox = static_cast<lv_obj_t*>(lv_event_get_user_data(e));
+    lv_msgbox_close(mbox);
+}
+
+void ShowWifiResetPrompt() {
+    lv_obj_t* mbox = lv_msgbox_create(nullptr);
+
+    lv_obj_t* title = lv_msgbox_add_title(mbox, "WLAN zurücksetzen?");
+    theme::ApplyMsgboxFont(title);
+
+    lv_obj_t* text = lv_msgbox_add_text(mbox, "Das Display startet neu in den Einrichtungsmodus.");
+    theme::ApplyMsgboxFont(text);
+
+    lv_obj_t* confirm_btn = lv_msgbox_add_footer_button(mbox, "Zurücksetzen");
+    theme::ApplyMsgboxFont(confirm_btn);
+
+    lv_obj_t* cancel_btn = lv_msgbox_add_footer_button(mbox, "Abbrechen");
+    theme::ApplyMsgboxFont(cancel_btn);
+
+    lv_obj_add_event_cb(confirm_btn, OnWifiResetConfirmed, LV_EVENT_CLICKED, nullptr);
+    lv_obj_add_event_cb(cancel_btn, OnWifiResetCancel, LV_EVENT_CLICKED, mbox);
+}
+
+void OnPinSuccessShowWifiResetPrompt(void* /*user_data*/) { ShowWifiResetPrompt(); }
+
+// On-device fallback for when the web UI isn't reachable. A long-press was tried for
+// this before (removed, see git history) and wasn't reliable: GT911 touch coordinates
+// drift slightly during a sustained hold, which resets LVGL's long-press timer before it
+// fires. A plain tap doesn't have that problem, and counting three of them anywhere on
+// this panel sidesteps the separate issue of touch accuracy dropping off near the
+// screen's edges — this panel spans most of the screen's width, well clear of them.
+// Gated behind RequirePin, same as the web UI's own "WLAN zurücksetzen" button is —
+// otherwise physical access to the display would be an end-run around that PIN.
+void OnGlobalPanelTapped(lv_event_t* /*e*/) {
+    static uint8_t tap_count = 0;
+    static uint32_t last_tap_ms = 0;
+
+    uint32_t now = lv_tick_get();
+    if (now - last_tap_ms > kTripleTapWindowMs) tap_count = 0;
+    last_tap_ms = now;
+    if (++tap_count >= 3) {
+        tap_count = 0;
+        ui::RequirePin(OnPinSuccessShowWifiResetPrompt);
+    }
+}
+
 lv_obj_t* CreateGlobalPanel(lv_obj_t* parent) {
     const theme::Palette& colors = theme::Colors(config::Store().Get().dark_mode);
 
@@ -129,6 +185,11 @@ lv_obj_t* CreateGlobalPanel(lv_obj_t* parent) {
     lv_obj_set_style_pad_all(panel, 14, LV_PART_MAIN);
     lv_obj_set_style_pad_row(panel, 6, LV_PART_MAIN);
     lv_obj_set_size(panel, lv_pct(100), LV_SIZE_CONTENT);
+
+    // Triple-tap anywhere on this panel (legend rows and flow bars aren't themselves
+    // clickable, so LVGL always dispatches to the panel) opens the WiFi-reset prompt.
+    lv_obj_add_flag(panel, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(panel, OnGlobalPanelTapped, LV_EVENT_CLICKED, nullptr);
 
     // Bar 1: where power currently comes from.
     lv_obj_t* supply_legend = CreateLegendRow(panel);
@@ -307,15 +368,15 @@ void ShowStatusScreen(uint8_t chargepoint_count) {
     for (uint8_t i = 0; i < kDemandSlots; ++i) g_demand_icon_labels[i] = g_demand_value_labels[i] = nullptr;
 
     if (chargepoint_count <= 1) {
-        // No pager (only one card either way) — but the flow panel still shows if
-        // enabled, same as with multiple chargepoints.
+        // No pager (only one card either way) — but the flow panel still shows, same as
+        // with multiple chargepoints.
         lv_obj_set_flex_flow(screen, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_style_pad_all(screen, 12, LV_PART_MAIN);
         lv_obj_set_style_pad_row(screen, 8, LV_PART_MAIN);
 
         widgets::AddLichterketteBackground(widgets::CreateStatusBar(screen));
 
-        if (config::Store().Get().show_flow_chart) CreateGlobalPanel(screen);
+        CreateGlobalPanel(screen);
 
         lv_obj_t* card = CreateChargepointCard(screen, /*chargepoint_id=*/
                                                 config::GetChargepointId(config::Store().Get(), 0));
@@ -329,7 +390,7 @@ void ShowStatusScreen(uint8_t chargepoint_count) {
 
         widgets::AddLichterketteBackground(widgets::CreateStatusBar(screen));
 
-        if (config::Store().Get().show_flow_chart) CreateGlobalPanel(screen);
+        CreateGlobalPanel(screen);
 
         lv_obj_t* pager = widgets::CreateGesturePager(screen);
         lv_obj_set_width(pager, lv_pct(100));
@@ -359,6 +420,8 @@ void ShowStatusScreen(uint8_t chargepoint_count) {
 lv_obj_t* DebugGetFirstChargepointCard() {
     return g_chargepoint_cards.empty() ? nullptr : g_chargepoint_cards[0];
 }
+
+void DebugShowWifiResetPrompt() { ShowWifiResetPrompt(); }
 
 void StopRefreshTimer() {
     if (g_refresh_timer == nullptr) return;

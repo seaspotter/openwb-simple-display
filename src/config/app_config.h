@@ -72,7 +72,11 @@ struct AppConfig {
     uint16_t screen_timeout_s = 0; // seconds of inactivity before dimming off; 0 = never
     uint16_t rotation = 0;           // degrees: 0/90/180/270
     bool dark_mode = false;
-    bool show_flow_chart = true; // the PV/grid/battery/... flow bars above the chargepoint pager
+    // Unused — the flow bars are always shown now (triple-tap on them is the on-device
+    // WiFi-reset fallback, so they can no longer be hidden). Kept in place rather than
+    // removed: see kCurrentSchemaVersion's comment above on why fields must only ever be
+    // appended, never deleted, resized, or reordered.
+    bool show_flow_chart = true;
 
     // Automatically flips dark_mode on a schedule, live, no reboot needed — see
     // util/sun_times.h and ui/lvgl_port.cpp's periodic check. Manual (0) leaves dark_mode

@@ -77,8 +77,9 @@
           aria-label="Erklärung anzeigen">i</button></h2>
         <div class="info-box" id="info-wlan" hidden>
           <p>Setzt die WLAN-Zugangsdaten zurück und startet das Display im Einrichtungsmodus neu.
-            Die gleiche Aktion ist auch direkt am Display per langem Druck auf die obere Fläche
-            möglich — nützlich falls diese Weboberfläche nicht mehr erreichbar ist.</p>
+            Die gleiche Aktion ist auch direkt am Display möglich: dreimal auf das
+            Energiefluss-Diagramm (die beiden Balken oberhalb der Ladepunkt-Karten) tippen —
+            nützlich falls diese Weboberfläche nicht mehr erreichbar ist.</p>
         </div>
         <button id="reset-wifi-btn">WLAN zurücksetzen</button>
       </section>
@@ -173,11 +174,6 @@
         <div id="discovered-chargepoints-list">Suche läuft…</div>
         <label for="chargepoint_ids">Ladepunkt-IDs manuell (kommagetrennt, bis zu 6)</label>
         <input id="chargepoint_ids" placeholder="z. B. 1, 3" />
-        <label for="show_flow_chart">Flow-Diagramm (PV/Netz/Speicher/...)</label>
-        <select id="show_flow_chart">
-          <option value="true">Anzeigen</option>
-          <option value="false">Ausblenden</option>
-        </select>
       </section>
 
       <section class="panel">
