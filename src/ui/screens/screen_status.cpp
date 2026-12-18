@@ -6,6 +6,7 @@
 
 #include "config/config_store.h"
 #include "net/wifi_manager.h"
+#include "ui/pin_prompt.h"
 #include "screen_chargepoint.h"
 #include "state/app_state.h"
 #include "ui/theme/fonts/fonts.h"
@@ -152,12 +153,16 @@ void ShowWifiResetPrompt() {
     lv_obj_add_event_cb(cancel_btn, OnWifiResetCancel, LV_EVENT_CLICKED, mbox);
 }
 
+void OnPinSuccessShowWifiResetPrompt(void* /*user_data*/) { ShowWifiResetPrompt(); }
+
 // On-device fallback for when the web UI isn't reachable. A long-press was tried for
 // this before (removed, see git history) and wasn't reliable: GT911 touch coordinates
 // drift slightly during a sustained hold, which resets LVGL's long-press timer before it
 // fires. A plain tap doesn't have that problem, and counting three of them anywhere on
 // this panel sidesteps the separate issue of touch accuracy dropping off near the
 // screen's edges — this panel spans most of the screen's width, well clear of them.
+// Gated behind RequirePin, same as the web UI's own "WLAN zurücksetzen" button is —
+// otherwise physical access to the display would be an end-run around that PIN.
 void OnGlobalPanelTapped(lv_event_t* /*e*/) {
     static uint8_t tap_count = 0;
     static uint32_t last_tap_ms = 0;
@@ -167,7 +172,7 @@ void OnGlobalPanelTapped(lv_event_t* /*e*/) {
     last_tap_ms = now;
     if (++tap_count >= 3) {
         tap_count = 0;
-        ShowWifiResetPrompt();
+        ui::RequirePin(OnPinSuccessShowWifiResetPrompt);
     }
 }
 
