@@ -55,17 +55,18 @@ void CalibratedReadCb(lv_indev_t* indev, lv_indev_data_t* data) {
     // Debounce first, before anything else below sees the result — see
     // kReleaseDebounceReads's comment.
     if (data->state == LV_INDEV_STATE_PRESSED) {
-        if (g_released_streak > 0) {
-            // A new press arrived mid-debounce — the release was real, not noise, so
-            // report it now instead of merging two separate taps into one long press.
+        // The documented false-release glitch lasts a single scan — 2+ released reads
+        // before a new press means the release was real, not noise, so report it now
+        // instead of merging two separate taps into one long press.
+        if (g_released_streak >= 2) {
             data->state = LV_INDEV_STATE_RELEASED;
             data->point = g_debounced_point;
-            g_released_streak = 0;
             g_have_debounced_point = false;
         } else {
             g_have_debounced_point = true;
             g_debounced_point = data->point;
         }
+        g_released_streak = 0;
     } else if (g_have_debounced_point) {
         ++g_released_streak;
         if (g_released_streak < kReleaseDebounceReads) {
