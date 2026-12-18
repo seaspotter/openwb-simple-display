@@ -169,16 +169,8 @@ void ShowWifiResetPrompt() {
 
 void OnPinSuccessShowWifiResetPrompt(void* /*user_data*/) { ShowWifiResetPrompt(); }
 
-// On-device fallback for when the web UI isn't reachable. A long-press was tried for
-// this before (removed, see git history) and wasn't reliable: GT911 touch coordinates
-// drift slightly during a sustained hold, which resets LVGL's long-press timer before it
-// fires. A multi-tap counting gesture was tried next and also dropped — getting several
-// independent taps to each land cleanly turned out to be far less reliable than a single
-// tap, which is all every other on-device control needs. A single tap directly on the
-// WiFi icon doesn't have either problem, and the icon already visually represents what
-// the gesture does. Gated behind RequirePin, same as the web UI's own "WLAN
-// zurücksetzen" button is — otherwise physical access to the display would be an
-// end-run around that PIN.
+// On-device fallback for when the web UI isn't reachable. Gated behind RequirePin, same
+// as the web UI's own "WLAN zurücksetzen" button.
 void OnConnectionIconTapped(lv_event_t* /*e*/) { ui::RequirePin(OnPinSuccessShowWifiResetPrompt); }
 
 lv_obj_t* CreateGlobalPanel(lv_obj_t* parent) {

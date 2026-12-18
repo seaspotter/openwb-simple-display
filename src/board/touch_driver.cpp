@@ -56,14 +56,8 @@ void CalibratedReadCb(lv_indev_t* indev, lv_indev_data_t* data) {
     // kReleaseDebounceReads's comment.
     if (data->state == LV_INDEV_STATE_PRESSED) {
         if (g_released_streak > 0) {
-            // A new press already arrived while we were still debouncing what might
-            // have been a false release — that proves the release was real (this is a
-            // genuinely separate touch, not noise during one continuous hold), so
-            // report that release now instead of silently stitching the two together
-            // into what LVGL would see as one unbroken press (which swallows every
-            // tap after the first in a quick multi-tap gesture). The controller's own
-            // state is already PRESSED again, so the very next read reports the new
-            // touch correctly on its own.
+            // A new press arrived mid-debounce — the release was real, not noise, so
+            // report it now instead of merging two separate taps into one long press.
             data->state = LV_INDEV_STATE_RELEASED;
             data->point = g_debounced_point;
             g_released_streak = 0;

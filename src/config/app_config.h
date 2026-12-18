@@ -72,11 +72,8 @@ struct AppConfig {
     uint16_t screen_timeout_s = 0; // seconds of inactivity before dimming off; 0 = never
     uint16_t rotation = 0;           // degrees: 0/90/180/270
     bool dark_mode = false;
-    // Unused — the flow bars are always shown now (used to be optional, before the
-    // on-device WiFi-reset fallback moved to a tap on the status bar's WiFi icon, so
-    // the flow bars themselves no longer need to always be present to host it). Kept in
-    // place rather than removed: see kCurrentSchemaVersion's comment above on why
-    // fields must only ever be appended, never deleted, resized, or reordered.
+    // Unused — flow bars are always shown now. Kept in place rather than removed: see
+    // kCurrentSchemaVersion's comment above on why fields must only ever be appended.
     bool show_flow_chart = true;
 
     // Automatically flips dark_mode on a schedule, live, no reboot needed — see
