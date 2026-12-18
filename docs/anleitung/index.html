@@ -130,14 +130,17 @@
 
   <section class="panel" id="flow">
     <h2>Energiefluss-Diagramm</h2>
-    <p>Nur sichtbar, wenn mehr als ein Ladepunkt konfiguriert ist (bei einem einzelnen
-      Ladepunkt nimmt dessen Karte den ganzen Bildschirm ein). Zwei Balken: oben, woher
-      die Energie gerade kommt, unten, wohin sie fließt. Beide zeigen nur Kategorien mit
+    <p>Immer sichtbar, oberhalb der Ladepunkt-Karte(n). Zwei Balken: oben, woher die
+      Energie gerade kommt, unten, wohin sie fließt. Beide zeigen nur Kategorien mit
       einem Wert über null — jede sortiert sich bei jeder Aktualisierung neu von klein
-      nach groß ein, die Position einer Kategorie ist also nicht fest. Darunter lässt
-      sich zwischen den Ladepunkt-Karten wischen, oder durch Tippen auf den Namen eines
-      Ladepunkts zum nächsten wechseln; die Punkte unter der Karte zeigen, wie viele es
-      gibt und welche gerade angezeigt wird.</p>
+      nach groß ein, die Position einer Kategorie ist also nicht fest. Bei mehr als
+      einem konfigurierten Ladepunkt lässt sich darunter zwischen den Karten wischen,
+      oder durch Tippen auf den Namen eines Ladepunkts zur nächsten wechseln; die Punkte
+      darunter zeigen, wie viele es gibt und welche gerade angezeigt wird. Wird an einem
+      anderen Ladepunkt ein Auto angesteckt, oder beginnt oder endet dort das Laden,
+      springt das Display automatisch dorthin — außer jemand hat die Karten gerade erst
+      selbst gewechselt (Wisch, Tippen auf den Namen, oder ein vorheriger automatischer
+      Wechsel) — dann bleibt für eine Minute die aktuelle Karte stehen.</p>
     <div class="screenshots">
       <figure>
         <img src="../assets/screenshot-multi-light.png" alt="Energiefluss-Diagramm über mehreren Ladepunkt-Karten" />
