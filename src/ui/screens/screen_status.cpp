@@ -48,12 +48,14 @@ lv_obj_t* g_pager = nullptr;
 // Auto-jumps the pager to whichever configured chargepoint just got activity (plugged
 // in, or started/stopped charging), so a swipe isn't needed to notice it — unless the
 // pager was just navigated manually (see kAutoJumpNavGuardMs), so it doesn't yank the
-// view away from someone mid-navigation. Needs one tick of real data per chargepoint to
-// seed g_prev_plugged/g_prev_charging before it can tell a real transition from "device
-// just booted/screen just rebuilt" (every field defaulting false would otherwise look
-// like every chargepoint simultaneously started charging).
+// view away from someone mid-navigation. Needs one tick of real (cp.valid) data per
+// chargepoint to seed g_prev_plugged/g_prev_charging before it can tell a real transition
+// from "this chargepoint's first MQTT message just hasn't arrived yet" — seeded
+// per-chargepoint, not globally, since different chargepoints' first messages can arrive
+// on different ticks; a single shared flag would let an early arrival seed the check for
+// a chargepoint whose own first (possibly already-charging) data hasn't landed yet.
 constexpr uint32_t kAutoJumpNavGuardMs = 60000;
-bool g_auto_jump_seeded = false;
+bool g_seeded[config::AppConfig::kMaxChargepoints] = {};
 bool g_prev_plugged[config::AppConfig::kMaxChargepoints] = {};
 bool g_prev_charging[config::AppConfig::kMaxChargepoints] = {};
 
@@ -251,15 +253,15 @@ void RefreshTick(lv_timer_t* /*timer*/) {
             // Plugging in elsewhere is only interesting the moment it happens (not
             // "still plugged in"); charging starting or stopping is interesting both
             // ways, matching evcc-garage-display's own description of this behavior.
-            if (g_auto_jump_seeded &&
+            if (g_seeded[i] &&
                 ((cp.plugged && !g_prev_plugged[i]) || cp.charging != g_prev_charging[i])) {
                 jump_candidate = static_cast<int8_t>(i);
             }
+            g_prev_plugged[i] = cp.plugged;
+            g_prev_charging[i] = cp.charging;
+            g_seeded[i] = true;
         }
-        g_prev_plugged[i] = cp.plugged;
-        g_prev_charging[i] = cp.charging;
     }
-    g_auto_jump_seeded = true;
 
     if (jump_candidate >= 0 && g_pager != nullptr &&
         !widgets::RecentlyNavigated(kAutoJumpNavGuardMs)) {
@@ -338,7 +340,7 @@ void ShowStatusScreen(uint8_t chargepoint_count) {
     for (uint8_t i = 0; i < kSupplySlots; ++i) g_supply_icon_labels[i] = g_supply_value_labels[i] = nullptr;
     for (uint8_t i = 0; i < kDemandSlots; ++i) g_demand_icon_labels[i] = g_demand_value_labels[i] = nullptr;
     g_pager = nullptr;
-    g_auto_jump_seeded = false;
+    for (uint8_t i = 0; i < config::AppConfig::kMaxChargepoints; ++i) g_seeded[i] = false;
 
     if (chargepoint_count <= 1) {
         // No pager (only one card either way) — but the flow panel still shows if
