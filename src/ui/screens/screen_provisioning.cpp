@@ -40,11 +40,6 @@ void ShowProvisioningScreen(const char* ap_ssid, const char* ap_password) {
     lv_qrcode_set_size(qr, 200);
     lv_qrcode_set_dark_color(qr, lv_color_black());
     lv_qrcode_set_light_color(qr, lv_color_white());
-    // lv_qrcode_update(), not the newer lv_qrcode_set_data() string-convenience wrapper
-    // — this project's pinned lvgl/lvgl@9.2.2 and the copy actually cached for the real
-    // hardware env turned out to be inconsistent (9.2.2 vs 9.6.0, see platformio.ini's
-    // own lib_deps comment and the fix that pins this explicitly), and lv_qrcode_update
-    // is the one confirmed present in both.
     lv_qrcode_update(qr, qr_payload, strlen(qr_payload));
 
     lv_obj_t* creds = lv_label_create(screen);
