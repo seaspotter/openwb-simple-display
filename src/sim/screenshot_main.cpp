@@ -136,6 +136,13 @@ int main() {
     Settle();
     WriteBmp((out_dir + "/04_status_multi_light.bmp").c_str());
 
+    // Same dialog a triple-tap on the flow panel opens on real hardware — on top of the
+    // already-active status screen above, same as the mode popups' capture_popup lambda.
+    screens::DebugShowWifiResetPrompt();
+    Settle();
+    WriteBmp((out_dir + "/06_wifi_reset_prompt_light.bmp").c_str());
+    lv_obj_clean(lv_layer_top());
+
     // Triggered the same way the web UI does it in production (lvgl_port.cpp's
     // TakeTouchCalibrationRequest() poll) — on top of the already-active status screen
     // above, not a settings screen (removed; the wizard no longer needs one to launch).

@@ -209,7 +209,6 @@ void HandleGetConfig(AsyncWebServerRequest* request) {
     doc["schedule_dark_start_min"] = cfg.schedule_dark_start_min;
     doc["schedule_light_start_hour"] = cfg.schedule_light_start_hour;
     doc["schedule_light_start_min"] = cfg.schedule_light_start_min;
-    doc["show_flow_chart"] = cfg.show_flow_chart;
     doc["sleep_schedule_enabled"] = cfg.sleep_schedule_enabled;
     doc["sleep_start_hour"] = cfg.sleep_start_hour;
     doc["sleep_start_min"] = cfg.sleep_start_min;
@@ -304,7 +303,6 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
             c.schedule_light_start_hour = body["schedule_light_start_hour"];
         if (body["schedule_light_start_min"].is<int>())
             c.schedule_light_start_min = body["schedule_light_start_min"];
-        if (body["show_flow_chart"].is<bool>()) c.show_flow_chart = body["show_flow_chart"];
         if (body["seasonal_decorations_enabled"].is<bool>())
             c.seasonal_decorations_enabled = body["seasonal_decorations_enabled"];
         if (body["sleep_schedule_enabled"].is<bool>()) c.sleep_schedule_enabled = body["sleep_schedule_enabled"];
