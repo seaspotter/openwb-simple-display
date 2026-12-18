@@ -136,7 +136,7 @@ int main() {
     Settle();
     WriteBmp((out_dir + "/04_status_multi_light.bmp").c_str());
 
-    // Same dialog a triple-tap on the flow panel opens on real hardware — on top of the
+    // Same dialog tapping the WiFi icon opens on real hardware — on top of the
     // already-active status screen above, same as the mode popups' capture_popup lambda.
     screens::DebugShowWifiResetPrompt();
     Settle();

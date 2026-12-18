@@ -1,8 +1,5 @@
 // On-device gate for the PIN already used by the web UI's HTTP Basic Auth (see
-// api_routes.cpp's CheckAuth) — protects the on-device WiFi-reset trigger (triple-tap on
-// the flow panel, see screen_status.cpp) the same way a PIN protects the web UI's own
-// "WLAN zurücksetzen" button, so physical access to the display isn't an end-run around
-// it.
+// api_routes.cpp's CheckAuth) — protects the on-device WiFi-reset tap the same way.
 #pragma once
 
 namespace ui {

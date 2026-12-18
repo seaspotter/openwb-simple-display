@@ -22,8 +22,8 @@ void StopRefreshTimer();
 // chargepoint card on the currently-shown status screen, or nullptr if none exists yet.
 lv_obj_t* DebugGetFirstChargepointCard();
 
-// Screenshot/documentation tool only — opens the same confirmation dialog a triple-tap
-// on the flow panel does, without needing to synthesize three real click events.
+// Screenshot/documentation tool only — opens the same confirmation dialog a tap on the
+// WiFi icon does, without needing to synthesize a real click event.
 void DebugShowWifiResetPrompt();
 
 } // namespace screens
