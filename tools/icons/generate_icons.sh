@@ -86,14 +86,15 @@ lv_font_conv \
   -o "${OUT_DIR}/font_icons_16.c"
 echo "generated font_icons_16.c"
 
-# 24px: lock/lock-open (the lock toggle's tap target) plus the status bar's icons.
+# 24px: lock/lock-open (the lock toggle's tap target) plus the status bar's icons, plus
+# the chargepoint card's plug-state badge (sized to match its lock/settings neighbors).
 lv_font_conv \
   --font "${WORK_FONT}" \
   --size 24 \
   --bpp 4 \
   --format lvgl \
   --no-compress \
-  --range 0xE089,0xE10B,0xE10C,0xE154,0xE193,0xE1AE,0xE1AF \
+  --range 0xE089,0xE10B,0xE10C,0xE154,0xE193,0xE1AE,0xE1AF,0xE45C,0xE45D \
   --lv-font-name font_icons_24 \
   -o "${OUT_DIR}/font_icons_24.c"
 echo "generated font_icons_24.c"

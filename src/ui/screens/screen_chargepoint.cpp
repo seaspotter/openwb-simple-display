@@ -139,15 +139,15 @@ void OnCurrentStep(lv_event_t* e) {
     ui::RequestChargecurrentDebounced(state->chargepoint_id, state->current_a);
 }
 
-// Pill badge matching quartz's .badge style.
-void ApplyBadgeStyle(lv_obj_t* label, lv_color_t color, bool tinted) {
-    lv_obj_set_style_radius(label, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_pad_hor(label, 10, LV_PART_MAIN);
-    lv_obj_set_style_pad_ver(label, 4, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(label, tinted ? static_cast<lv_opa_t>(46) : LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(label, tinted ? color : theme::Colors(config::Store().Get().dark_mode).bg,
+// Circular icon badge matching Quartz's plug-state badge (openWB/core#4539). Same
+// padding as the lock/settings icons next to it, so all three circles match in size.
+void ApplyIconBadgeStyle(lv_obj_t* icon_label, lv_color_t color, bool tinted) {
+    lv_obj_set_style_radius(icon_label, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(icon_label, 4, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(icon_label, tinted ? static_cast<lv_opa_t>(46) : LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(icon_label, tinted ? color : theme::Colors(config::Store().Get().dark_mode).bg,
                                LV_PART_MAIN);
-    lv_obj_set_style_text_color(label, tinted ? color : theme::Colors(config::Store().Get().dark_mode).muted,
+    lv_obj_set_style_text_color(icon_label, tinted ? color : theme::Colors(config::Store().Get().dark_mode).muted,
                                  LV_PART_MAIN);
 }
 
@@ -543,6 +543,11 @@ lv_obj_t* CreateChargepointCard(lv_obj_t* parent, uint8_t chargepoint_id) {
     // first child on this LVGL version.
     // Wider than this row strictly needs visually — see widgets::kIconRowGap's comment.
     lv_obj_t* header_right = widgets::CreateGroupRow(header_row, LV_FLEX_ALIGN_START, widgets::kIconRowGap);
+
+    widgets->state_label =
+        widgets::CreateIconLabel(header_right, icon::Glyph::kUnplug, colors.muted, &font_icons_24);
+    ApplyIconBadgeStyle(widgets->state_label, colors.muted, /*tinted=*/false);
+
     widgets->lock_icon_label =
         widgets::CreateIconLabel(header_right, icon::Glyph::kLockOpen, colors.muted, &font_icons_24);
     lv_obj_add_flag(widgets->lock_icon_label, LV_OBJ_FLAG_CLICKABLE);
@@ -564,11 +569,6 @@ lv_obj_t* CreateChargepointCard(lv_obj_t* parent, uint8_t chargepoint_id) {
     lv_obj_set_style_bg_color(settings_icon_label, colors.bg, LV_PART_MAIN);
     lv_obj_set_ext_click_area(settings_icon_label, widgets::kIconClickAreaPad);
     lv_obj_add_event_cb(settings_icon_label, OnSettingsTapped, LV_EVENT_CLICKED, widgets);
-
-    widgets->state_label = lv_label_create(header_right);
-    lv_label_set_text(widgets->state_label, "-");
-    lv_obj_set_style_text_font(widgets->state_label, &font_sans_11, LV_PART_MAIN);
-    ApplyBadgeStyle(widgets->state_label, colors.muted, /*tinted=*/false);
 
     // openWB's own state_str message, verbatim, in a tinted box.
     lv_obj_t* status_box = lv_obj_create(card);
@@ -699,20 +699,21 @@ void RefreshChargepointCard(lv_obj_t* card, const openwb::ChargepointStatus& sta
 
     lv_label_set_text(widgets->name_label, status.name[0] != '\0' ? status.name : "Ladepunkt");
 
-    const char* state = status.locked              ? "Gesperrt"
-                         : status.charging          ? "Lädt"
-                         : status.plugged           ? "Angesteckt, wartet"
-                                                     : "Nicht angesteckt";
-    lv_label_set_text(widgets->state_label, state);
+    // Fallback for status_box_label only — the badge itself is icon-only (see below).
+    const char* state = status.locked ? "Gesperrt" : status.charging ? "Lädt" : status.plugged ? "Angesteckt, wartet"
+                                                                                                 : "Nicht angesteckt";
     const theme::Palette& colors = theme::Colors(config::Store().Get().dark_mode);
-    if (status.locked) {
-        ApplyBadgeStyle(widgets->state_label, colors.error, /*tinted=*/true);
-    } else if (status.charging) {
-        ApplyBadgeStyle(widgets->state_label, colors.pv, /*tinted=*/true);
+    // Icon shape follows plug state only; color follows charging/plugged. Lock has its
+    // own icon already, so it no longer wins here (matches Quartz, openWB/core#4539).
+    char icon_utf8[4];
+    icon::Utf8Encode(status.plugged ? icon::Glyph::kPlugZap : icon::Glyph::kUnplug, icon_utf8);
+    lv_label_set_text(widgets->state_label, icon_utf8);
+    if (status.charging) {
+        ApplyIconBadgeStyle(widgets->state_label, colors.pv, /*tinted=*/true);
     } else if (status.plugged) {
-        ApplyBadgeStyle(widgets->state_label, colors.battery, /*tinted=*/true);
+        ApplyIconBadgeStyle(widgets->state_label, colors.battery, /*tinted=*/true);
     } else {
-        ApplyBadgeStyle(widgets->state_label, colors.muted, /*tinted=*/false);
+        ApplyIconBadgeStyle(widgets->state_label, colors.muted, /*tinted=*/false);
     }
 
     lv_label_set_text(widgets->status_box_label, status.state_str[0] != '\0' ? status.state_str : state);

@@ -1,7 +1,7 @@
 /*******************************************************************************
  * Size: 16 px
  * Bpp: 4
- * Opts: --font /tmp/tmp.rM45YLH4JF.ttf --size 16 --bpp 4 --format lvgl --no-compress --range 0xE053,0xE089,0xE0F5,0xE10B,0xE10C,0xE154,0xE178,0xE180,0xE193,0xE1AE,0xE1AF,0xE1B4,0xE1BF,0xE1D5,0xE37F,0xE697 --lv-font-name font_icons_16 -o /home/seaspotter/github/openwb-display/tools/icons/../../src/ui/theme/fonts/font_icons_16.c
+ * Opts: --font /tmp/tmp.c4qogMnYhu.ttf --size 16 --bpp 4 --format lvgl --no-compress --range 0xE053,0xE089,0xE0F5,0xE10B,0xE10C,0xE154,0xE178,0xE180,0xE193,0xE1AE,0xE1AF,0xE1B4,0xE1BF,0xE1D5,0xE37F,0xE697 --lv-font-name font_icons_16 -o /home/seaspotter/github/openwb-display/tools/icons/../../src/ui/theme/fonts/font_icons_16.c
  ******************************************************************************/
 
 #ifdef LV_LVGL_H_INCLUDE_SIMPLE
