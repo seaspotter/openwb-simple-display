@@ -41,6 +41,8 @@ enum class Glyph : uint32_t {
     kCloudDownload = 0xE089, // status bar: firmware update available
     kWifi = 0xE1AE,          // status bar: MQTT connected
     kWifiOff = 0xE1AF,       // status bar: MQTT disconnected
+    kPlugZap = 0xE45C,       // Lucide "plug-zap" — chargepoint status badge: plugged in
+    kUnplug = 0xE45D,        // chargepoint status badge: not plugged in
 };
 
 // LVGL labels take UTF-8 text; these glyphs sit in the BMP Private Use Area, which
