@@ -5,9 +5,10 @@
 namespace board {
 
 lv_display_t* InitDisplay() {
-    // 0 = portrait, the panel's native orientation (800x1280) and this board's only
-    // currently-supported rotation — see touch_driver.cpp's SetTouchRotation comment.
-    return p4_hw::Begin(0);
+    // 1 = landscape (1280x800, panel turned 90 deg clockwise from its native portrait
+    // orientation) — the UI's landscape layout (screen_status.cpp's IsLandscapeWide()
+    // path) expects this. Fixed at boot; see touch_driver.cpp's SetTouchRotation comment.
+    return p4_hw::Begin(1);
 }
 
 void SetBacklight(uint8_t percent) {

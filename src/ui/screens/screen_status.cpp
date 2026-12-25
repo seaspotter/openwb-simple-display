@@ -47,6 +47,11 @@ bool g_shown_no_data_hint = false;
 // nullptr when only one chargepoint is configured (no pager to jump between).
 lv_obj_t* g_pager = nullptr;
 
+// How many chargepoint cards share one pager page/tile: 1 in portrait (one card per
+// swipe), kLandscapeCardsPerPage in landscape (a row of cards per swipe) — needed to
+// convert a chargepoint index into a page index for the auto-jump below.
+uint8_t g_cards_per_page = 1;
+
 // Auto-jumps the pager to whichever configured chargepoint just got activity (plugged
 // in, or started/stopped charging), so a swipe isn't needed to notice it — unless the
 // pager was just navigated manually (see kAutoJumpNavGuardMs), so it doesn't yank the
@@ -301,7 +306,7 @@ void RefreshTick(lv_timer_t* /*timer*/) {
 
     if (jump_candidate >= 0 && g_pager != nullptr &&
         !widgets::RecentlyNavigated(kAutoJumpNavGuardMs)) {
-        widgets::JumpPagerTo(g_pager, static_cast<uint32_t>(jump_candidate));
+        widgets::JumpPagerTo(g_pager, static_cast<uint32_t>(jump_candidate) / g_cards_per_page);
     }
 
     if (!g_shown_no_data_hint && !any_chargepoint_valid && !g_chargepoint_cards.empty() &&
@@ -350,6 +355,104 @@ void RefreshTick(lv_timer_t* /*timer*/) {
     }
 }
 
+// True on a wide landscape panel (the JC8012P4A1C's 1280x800, rotated) — false on the
+// ESP32-4848S040C's 480x480, which always takes the existing portrait/single-card layout
+// below regardless of this check.
+bool IsLandscapeWide() {
+    lv_display_t* disp = lv_display_get_default();
+    return lv_display_get_horizontal_resolution(disp) > lv_display_get_vertical_resolution(disp);
+}
+
+// Up to this many chargepoint cards share one screen/pager page in the landscape layout;
+// more than this pages/swipes, same as the portrait layout's one-card-per-page.
+constexpr uint8_t kLandscapeCardsPerPage = 3;
+
+// Transparent flex row, full width, only as tall as the (compact, fixed-height)
+// chargepoint cards inside it need — unlike widgets::CreateGroupRow, the cards inside
+// flex-grow horizontally to share the row's width evenly.
+lv_obj_t* CreateChargepointRow(lv_obj_t* parent) {
+    lv_obj_t* row = lv_obj_create(parent);
+    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(row, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(row, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_column(row, 12, LV_PART_MAIN);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+    return row;
+}
+
+// Placeholder for the landscape layout's planned power-history graph — not implemented
+// yet; just reserves its place in the layout. Grows to fill whatever's left after the
+// status bar/flow panel/chargepoint row above take their own (content-sized) height,
+// rather than a fixed height, so it's as big as the rest of the layout allows.
+lv_obj_t* CreateGraphPlaceholder(lv_obj_t* parent) {
+    lv_obj_t* panel = lv_obj_create(parent);
+    lv_obj_add_style(panel, theme::PanelStyle(), LV_PART_MAIN);
+    lv_obj_set_width(panel, lv_pct(100));
+    lv_obj_set_style_min_height(panel, 120, LV_PART_MAIN);
+    lv_obj_set_flex_grow(panel, 1);
+    lv_obj_remove_flag(panel, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t* label = lv_label_create(panel);
+    lv_label_set_text(label, "Verlauf (bald verfügbar)");
+    lv_obj_set_style_text_color(label, theme::Colors(config::Store().Get().dark_mode).muted, LV_PART_MAIN);
+    lv_obj_center(label);
+    return panel;
+}
+
+// Landscape layout: status bar, flow panel, graph placeholder, then up to
+// kLandscapeCardsPerPage chargepoint cards side by side — paged in groups of that many if
+// more are configured, same swipe/dots/tap-to-advance/auto-jump mechanics as the portrait
+// layout's one-card-per-page pager, just with g_cards_per_page > 1.
+void BuildLandscapeStatusScreen(lv_obj_t* screen, uint8_t chargepoint_count) {
+    lv_obj_set_flex_flow(screen, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_all(screen, 12, LV_PART_MAIN);
+    lv_obj_set_style_pad_row(screen, 10, LV_PART_MAIN);
+
+    lv_obj_t* status_bar = widgets::CreateStatusBar(screen);
+    widgets::AddLichterketteBackground(status_bar);
+    widgets::SetConnectionIconTapCallback(status_bar, OnConnectionIconTapped, nullptr);
+
+    CreateGlobalPanel(screen);
+    CreateGraphPlaceholder(screen);
+
+    const config::AppConfig& cfg = config::Store().Get();
+
+    if (chargepoint_count <= kLandscapeCardsPerPage) {
+        g_cards_per_page = chargepoint_count > 0 ? chargepoint_count : 1;
+        lv_obj_t* row = CreateChargepointRow(screen);
+        for (uint8_t i = 0; i < chargepoint_count; ++i) {
+            lv_obj_t* card = CreateChargepointCard(row, config::GetChargepointId(cfg, i), /*compact=*/true);
+            lv_obj_set_flex_grow(card, 1); // shares the row's width evenly
+            g_chargepoint_cards.push_back(card);
+        }
+    } else {
+        g_cards_per_page = kLandscapeCardsPerPage;
+        lv_obj_t* pager = widgets::CreateGesturePager(screen);
+        lv_obj_set_width(pager, lv_pct(100));
+        lv_obj_set_flex_grow(pager, 1);
+        g_pager = pager;
+
+        uint8_t page_count =
+            (chargepoint_count + kLandscapeCardsPerPage - 1) / kLandscapeCardsPerPage;
+        uint8_t cp_index = 0;
+        for (uint8_t p = 0; p < page_count; ++p) {
+            lv_obj_t* tile = widgets::CreatePagerTile(pager, p);
+            lv_obj_t* row = CreateChargepointRow(tile);
+            for (uint8_t j = 0; j < kLandscapeCardsPerPage && cp_index < chargepoint_count;
+                 ++j, ++cp_index) {
+                lv_obj_t* card =
+                    CreateChargepointCard(row, config::GetChargepointId(cfg, cp_index), /*compact=*/true);
+                lv_obj_set_flex_grow(card, 1); // shares the row's width evenly
+                SetNameTapCallback(card, widgets::AdvancePagerFromTap, pager);
+                g_chargepoint_cards.push_back(card);
+            }
+        }
+        widgets::CreatePageDots(screen, pager);
+    }
+}
+
 } // namespace
 
 void ShowStatusScreen(uint8_t chargepoint_count) {
@@ -376,9 +479,12 @@ void ShowStatusScreen(uint8_t chargepoint_count) {
     for (uint8_t i = 0; i < kSupplySlots; ++i) g_supply_icon_labels[i] = g_supply_value_labels[i] = nullptr;
     for (uint8_t i = 0; i < kDemandSlots; ++i) g_demand_icon_labels[i] = g_demand_value_labels[i] = nullptr;
     g_pager = nullptr;
+    g_cards_per_page = 1;
     for (uint8_t i = 0; i < config::AppConfig::kMaxChargepoints; ++i) g_seeded[i] = false;
 
-    if (chargepoint_count <= 1) {
+    if (IsLandscapeWide()) {
+        BuildLandscapeStatusScreen(screen, chargepoint_count);
+    } else if (chargepoint_count <= 1) {
         // No pager (only one card either way) — but the flow panel still shows, same as
         // with multiple chargepoints.
         lv_obj_set_flex_flow(screen, LV_FLEX_FLOW_COLUMN);

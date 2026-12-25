@@ -12,9 +12,9 @@ namespace board {
 // DSI/DPI framebuffer layout and hardware PPA rotation once, and the library exposes no way
 // to re-rotate live afterward (only a read-only rotation() getter) — unlike the GT911
 // board, where rotation is pure coordinate math applied per-read. display_driver.cpp's
-// InitDisplay() always starts at rotation 0 (the panel's native orientation), so this is a
-// no-op for now: a user who changes AppConfig::rotation via settings on this board won't
-// see it take effect without a firmware-level change (out of scope for this bring-up).
+// InitDisplay() always starts at rotation 1 (landscape), so this is a no-op for now: a
+// user who changes AppConfig::rotation via settings on this board won't see it take
+// effect without a firmware-level change (out of scope for this bring-up).
 void SetTouchRotation(uint16_t /*rotation_degrees*/) {}
 
 // The GSL3680 is a capacitive touch panel that needs no linear fit — its native
