@@ -35,15 +35,33 @@ community ESP32-P4 resources, including this library, were written and tested ag
    `guitionofficial/P4-series/.../JC8012P4A1C_I_W_Y_New_Panel/common_components/
    esp_lcd_jd9365/esp_lcd_jd9365.c` (Espressif, `SPDX-License-Identifier: Apache-2.0`,
    per that file's own header — a clear, permissive license independent of the parent
-   repo's own missing top-level LICENSE). The pixel clock and vertical porches were left
-   at this library's existing (Old Panel) values rather than also switched to New Panel's
-   documented 70 MHz/porch numbers: 70 MHz isn't an integer divisor of this library's two
-   supported DPI clock sources (PLL_F240M/PLL_F160M — see `initHardware()`'s pixel-clock
-   comment), and the existing 60 MHz timing worked fine once the gamma table was corrected.
+   repo's own missing top-level LICENSE). The pixel clock was left at this library's
+   existing 60 MHz (New Panel's own demo documents 70 MHz, not an integer divisor of this
+   library's two supported DPI clock sources — PLL_F240M/PLL_F160M, see `initHardware()`'s
+   pixel-clock comment); see the vsync back porch fix below for why the porches *were*
+   also updated to New Panel's, despite an earlier version of this note claiming the
+   existing (Old Panel) porches "worked fine."
 
-Both are compile-time-constant, panel-specific tuning values, not architectural changes —
-re-check against upstream before ever re-pinning this library to a newer release; it may
-pick up chip-revision-aware defaults and/or New Panel support on its own by then.
+3. **`JC8012_TIMING_DEFAULT` and friends (this header) — `vsync_back_porch`.**
+   Every timing preset used `vbp = 8`, the Old Panel cell's value, copied over along with
+   the rest of the Old Panel timing when fix #2 above only swapped the gamma/VCOM table.
+   On New Panel hardware this produced a perfectly stable but *wrong* image: a static,
+   content-independent vertical wraparound of roughly the top 1/5 of the frame onto the
+   bottom (confirmed with a full-screen horizontal-stripe test pattern — present
+   identically whether driven by this library's own double/single-buffered DPI driver or
+   by stock ESP-IDF's `esp_lcd_new_panel_dpi()`, ruling out this library's DMA/framebuffer
+   code and pointing at the shared panel timing instead). Guition's own New Panel demo
+   (`guitionofficial/P4-series/.../JC8012P4A1C_I_W_Y_New_Panel/.../esp_lcd_jd9365.h`,
+   `JD9365_800_1280_PANEL_60HZ_DPI_CONFIG`) documents `vsync_back_porch = 10` for this
+   cell, not 8. Fixed by raising every preset's `vbp` to 10 and taking the 2 extra lines
+   out of `vfp`, so each preset's total line count/refresh rate is unchanged from what its
+   own comment documents — confirmed on real New Panel hardware: the same stripe test is
+   a clean, correctly-ordered frame at `vbp = 10`.
+
+All three are compile-time-constant, panel-specific tuning values, not architectural
+changes — re-check against upstream before ever re-pinning this library to a newer
+release; it may pick up chip-revision-aware defaults and/or New Panel support on its own
+by then.
 
 GSL3680 touch controller firmware is deliberately **not** vendored here — see
 `tools/p4_firmware_installer/README.md`.

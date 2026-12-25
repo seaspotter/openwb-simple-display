@@ -87,7 +87,16 @@ struct JC8012PanelTiming {
 
 // The default: 60 MHz with the panel vendor's porches, 880 x 1312 total
 // = 51.97 Hz.
-#define JC8012_TIMING_DEFAULT    JC8012PanelTiming{ 60000000, 20, 20, 40, 4, 8, 20 }
+//
+// vsync_back_porch is 10, not the Old Panel cell's 8: the New Panel cell
+// (the revision chipguyhere's gamma/VCOM table above targets) needs the
+// extra 2 lines of back porch or the panel's scan position drifts from the
+// host's, producing a static ~1/5-of-frame vertical wraparound (confirmed
+// on real New Panel hardware: stock and custom DPI drivers both show the
+// identical wraparound at vbp=8, and both show a clean frame at vbp=10).
+// The 2 lines come out of vfp so every preset's total/refresh rate is
+// unchanged from what its comment documents.
+#define JC8012_TIMING_DEFAULT    JC8012PanelTiming{ 60000000, 20, 20, 40, 4, 10, 18 }
 
 // Video frame rates.  Sync and back porches stay the vendor's; the front
 // porches stretch the frame so the rate lands on the target, within a few
@@ -99,18 +108,18 @@ struct JC8012PanelTiming {
 //   59.940 Hz = 60000/1001  80 MHz, 1002 x 1332  +2.0 ppm
 //   60.000 Hz               80 MHz, 1001 x 1332  +1.0 ppm
 // See README-engineering.md, "Refresh rate and video timing".
-#define JC8012_TIMING_47_952HZ   JC8012PanelTiming{ 60000000, 20, 20,  70, 4, 8, 83 }
-#define JC8012_TIMING_48HZ       JC8012PanelTiming{ 80000000, 20, 20, 381, 4, 8, 73 }
-#define JC8012_TIMING_50HZ       JC8012PanelTiming{ 60000000, 20, 20,  43, 4, 8, 67 }
-#define JC8012_TIMING_59_94HZ    JC8012PanelTiming{ 80000000, 20, 20, 162, 4, 8, 40 }
-#define JC8012_TIMING_60HZ       JC8012PanelTiming{ 80000000, 20, 20, 161, 4, 8, 40 }
+#define JC8012_TIMING_47_952HZ   JC8012PanelTiming{ 60000000, 20, 20,  70, 4, 10, 81 }
+#define JC8012_TIMING_48HZ       JC8012PanelTiming{ 80000000, 20, 20, 381, 4, 10, 71 }
+#define JC8012_TIMING_50HZ       JC8012PanelTiming{ 60000000, 20, 20,  43, 4, 10, 65 }
+#define JC8012_TIMING_59_94HZ    JC8012PanelTiming{ 80000000, 20, 20, 162, 4, 10, 38 }
+#define JC8012_TIMING_60HZ       JC8012PanelTiming{ 80000000, 20, 20, 161, 4, 10, 38 }
 
 // Not a video rate: ~40 Hz for more render time.  The vendor's 1312-row
 // frame at 48 MHz with a 915-pixel line = 39.985 Hz, so each row lasts
 // 19.06 us against the default's 14.67 (+30 % per raster chunk).
-#define JC8012_TIMING_40HZ       JC8012PanelTiming{ 48000000, 20, 20,  75, 4, 8, 20 }
+#define JC8012_TIMING_40HZ       JC8012PanelTiming{ 48000000, 20, 20,  75, 4, 10, 18 }
 // ~30 Hz: 40 MHz with a 1016-pixel line = 30.008 Hz, 25.4 us a row.
-#define JC8012_TIMING_30HZ       JC8012PanelTiming{ 40000000, 20, 20, 176, 4, 8, 20 }
+#define JC8012_TIMING_30HZ       JC8012PanelTiming{ 40000000, 20, 20, 176, 4, 10, 18 }
 #endif
 
 // setRefreshHz() keeps at least this many lines of vertical front porch.
