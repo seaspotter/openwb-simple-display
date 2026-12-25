@@ -46,4 +46,4 @@ re-check against upstream before ever re-pinning this library to a newer release
 pick up chip-revision-aware defaults and/or New Panel support on its own by then.
 
 GSL3680 touch controller firmware is deliberately **not** vendored here — see
-`tools/p4_touch_firmware_installer/README.md`.
+`tools/p4_firmware_installer/README.md`.

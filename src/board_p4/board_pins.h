@@ -29,10 +29,13 @@ inline constexpr int kTouchRstPin = 22;
 inline constexpr int kTouchIntPin = 21;
 
 // --- Gotchas ---
-// No native WiFi on the P4 — networking goes over SDIO to an ESP32-C6 co-processor
-// running ESP-Hosted firmware; see tools/ (WiFi/MQTT bring-up is tracked separately, not
-// yet validated as of this board's initial bring-up).
+// No native WiFi on the P4 — networking goes over SDIO (CLK 18, CMD 19, D0-D3 14-17,
+// reset 54) to an ESP32-C6 co-processor running ESP-Hosted firmware, confirmed working
+// end-to-end (WiFi STA + MQTT against a real broker). The C6 on at least one unit shipped
+// with an older ESP-Hosted version than this Arduino core expects — scanning still worked,
+// but every secured STA connection attempt failed right after associating — see
+// tools/p4_firmware_installer/README.md.
 // GSL3680 touch firmware (~18KB) lives in NVS (namespace "jc8012", key "gsl3680fw"), not
-// in flash — see tools/p4_touch_firmware_installer/README.md if it's ever missing.
+// in flash — see tools/p4_firmware_installer/README.md if it's ever missing.
 
 } // namespace board
