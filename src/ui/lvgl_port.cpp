@@ -7,7 +7,6 @@
 
 #include "app_config_build.h"
 #include "board/display_driver.h"
-#include "board/gt911_auto_scale.h"
 #include "board/touch_driver.h"
 #include "config/config_store.h"
 #include "net/wifi_manager.h"

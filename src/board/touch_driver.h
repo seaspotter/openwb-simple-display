@@ -6,6 +6,8 @@
 
 #include <cstdint>
 
+#include "config/app_config.h"
+
 namespace board {
 
 // Applies AppConfig::rotation to the registered input device. Call after InitDisplay().
@@ -37,5 +39,11 @@ bool PollRawTouchPress(int32_t* out_x, int32_t* out_y);
 // compensate for, and applying one anyway would just reintroduce the precision bug this
 // was built to fix.
 bool WasGt911RescaleDisabled();
+
+// Applies cfg's saved manual calibration if valid for this unit's current coordinate
+// space, otherwise falls back to an auto-detected scale. See gt911_auto_scale.h (the
+// GT911-specific implementation of this) for the full story; called from shared code
+// (lvgl_port.cpp, screen_touch_calibration.cpp) through this board-agnostic header.
+void ApplyCalibrationOrAutoScale(const config::AppConfig& cfg);
 
 } // namespace board
