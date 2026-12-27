@@ -20,4 +20,10 @@ bool PollRawTouchPress(int32_t* out_x, int32_t* out_y);
 bool WasGt911RescaleDisabled();
 void ApplyCalibrationOrAutoScale(const config::AppConfig& cfg);
 
+// Two-finger gesture support (pinch/pan on the landscape power-history graph) — raw,
+// untracked contacts, not the single finger LVGL's own indev follows for normal taps/
+// drags (see gsl3680_touch::getTouches()). Already mapped to the active rotation/screen
+// coordinates. Returns how many of out_x/out_y (each sized 2) were filled.
+uint8_t PollTwoFingerContacts(int32_t out_x[2], int32_t out_y[2]);
+
 } // namespace board

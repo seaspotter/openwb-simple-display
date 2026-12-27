@@ -46,4 +46,18 @@ bool WasGt911RescaleDisabled();
 // (lvgl_port.cpp, screen_touch_calibration.cpp) through this board-agnostic header.
 void ApplyCalibrationOrAutoScale(const config::AppConfig& cfg);
 
+#ifdef ARDUINO_ESP32P4_DEV
+// Two-finger gesture support (pinch/pan on the landscape power-history graph), P4 board
+// only — declared here, not just in src/board_p4/touch_driver.h, because shared code's
+// quoted #include "board/touch_driver.h" always resolves to this file regardless of
+// which board env is building (GCC searches the including file's own directory before
+// -I src; only board_p4/touch_driver.cpp's own sibling #include "touch_driver.h" ever
+// finds board_p4/touch_driver.h instead). ARDUINO_ESP32P4_DEV keeps this declaration (and
+// every shared call site using it) out of the GT911/S3 build, which has no such function
+// and never calls it. See src/board_p4/touch_driver.h's copy of this comment for what it
+// does; defined only in src/board_p4/touch_driver.cpp, which this file's own board
+// (GT911/S3) build never compiles.
+uint8_t PollTwoFingerContacts(int32_t out_x[2], int32_t out_y[2]);
+#endif
+
 } // namespace board

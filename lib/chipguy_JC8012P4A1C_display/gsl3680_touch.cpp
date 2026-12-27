@@ -528,4 +528,34 @@ bool gsl3680_touch::getTouch(uint16_t *x, uint16_t *y, uint8_t *fingersOut)
     return true;
 }
 
+uint8_t gsl3680_touch::getTouches(uint16_t *x, uint16_t *y, uint8_t max_contacts)
+{
+    if (_status != OK || _suspended) return 0;
+    if (max_contacts > MAX_CONTACTS) max_contacts = MAX_CONTACTS;
+
+    // Same register layout and native-coordinate mapping as getTouch() above (see its
+    // "Report format and coordinate mapping" header comment) — duplicated rather than
+    // shared, since getTouch()'s own decode is entangled with its single-finger tracking
+    // state machine and this is intentionally independent of that.
+    uint8_t d[4 + 4 * MAX_CONTACTS];
+    if (!_read(REG_TOUCH, d, sizeof(d))) return 0;
+
+    uint8_t count = d[0] > MAX_CONTACTS ? MAX_CONTACTS : d[0];
+    uint8_t n = 0;
+    for (uint8_t i = 0; i < count && n < max_contacts; i++) {
+        const uint8_t *p = d + 4 + 4 * i;
+        uint16_t sy = (uint16_t)(p[0] | (p[1] << 8));
+        uint16_t sx = (uint16_t)(p[2] | ((p[3] & 0x0F) << 8));
+        if (sy & 0xF000) continue;                   // flagged: not a position
+        int32_t nx = ((int32_t)sy * NATIVE_W + (int32_t)SENSOR_Y_RANGE / 2) / (int32_t)SENSOR_Y_RANGE;
+        int32_t ny = NATIVE_H - ((int32_t)sx * NATIVE_H + (int32_t)SENSOR_X_RANGE / 2) / (int32_t)SENSOR_X_RANGE;
+        if (nx < 0) nx = 0; else if (nx >= NATIVE_W) nx = NATIVE_W - 1;
+        if (ny < 0) ny = 0; else if (ny >= NATIVE_H) ny = NATIVE_H - 1;
+        x[n] = (uint16_t)nx;
+        y[n] = (uint16_t)ny;
+        n++;
+    }
+    return n;
+}
+
 #endif // ARDUINO_ESP32P4_DEV

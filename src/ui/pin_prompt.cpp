@@ -138,6 +138,10 @@ void RequirePin(PinSuccessCb on_success, void* user_data) {
     theme::ApplyMsgboxFont(cancel_btn);
     lv_obj_add_event_cb(cancel_btn, OnCancel, LV_EVENT_CLICKED, state);
 
+    // After header/footer exist, not right after create() — StyleMsgbox restyles those
+    // too, and they're only created lazily by add_title()/add_footer_button() above.
+    theme::StyleMsgbox(mbox);
+
     lv_obj_add_event_cb(mbox, OnPromptDeleted, LV_EVENT_DELETE, state);
 }
 

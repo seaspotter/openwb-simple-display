@@ -103,4 +103,33 @@ inline const char* ChargeModeToApiValue(ChargeMode mode) {
 // Only "instant" (Sofort) takes a user-set fixed current; others compute it automatically.
 inline bool ChargeModeHasManualCurrent(ChargeMode mode) { return mode == ChargeMode::kInstant; }
 
+// One point of the JC8012P4A1C's power-history graph (both "live" and "Heute" modes
+// decode into this same shape — see openwb_graph_parse.h) — watts, matching every other
+// power field in this file, even though both of openWB's own wire formats carry kW.
+struct GraphSample {
+    // Vehicle (EV) SoC slots — openWB numbers EVs ("ev0".."ev5" in the day log, "ev0-soc"
+    // etc in the live feed) independently of chargepoints, with no mapping this project
+    // fetches from EV index back to a specific chargepoint — matches
+    // AppState::kMaxChargepoints as the practical upper bound, since a display this size
+    // has no way to usefully show more vehicles than it can show chargepoints anyway.
+    static constexpr uint8_t kMaxVehicles = 6;
+    // kNoVehicle marks "this EV index isn't configured/reporting" — 0 isn't safe to use
+    // for that (a real, fully depleted battery reads 0%).
+    static constexpr float kNoVehicle = -1.0f;
+
+    uint32_t timestamp_s = 0; // unix seconds, both sources agree on this unit
+    float pv_w = 0;
+    float grid_w = 0;      // positive = import, negative = export — same sign as GlobalStatus
+    float battery_w = 0;   // positive = charging, negative = discharging
+    float chargepoint_w = 0; // sum across all chargepoints, always >= 0
+    float house_w = 0;       // "Hausverbrauch" — openWB's own hc/house-power aggregate, always >= 0
+    // "Verbraucher" — sum of all consumer instances' import, always >= 0. openWB's Quartz
+    // theme excludes consumer instances flagged (in per-device config this project doesn't
+    // fetch) as already counted under house_w; this is every consumer unfiltered, so it can
+    // double-count against house_w for an install that has such a consumer configured.
+    float consumer_w = 0;
+    float battery_soc_pct = 0; // 0-100, the combined/"all" reading — 0 if no battery reports one
+    float ev_soc_pct[kMaxVehicles] = {kNoVehicle, kNoVehicle, kNoVehicle, kNoVehicle, kNoVehicle, kNoVehicle};
+};
+
 } // namespace openwb

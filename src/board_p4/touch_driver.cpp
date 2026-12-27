@@ -5,6 +5,7 @@
 // touch_driver.h's top comment. Only Gt911Diag's type and ReadGt911Diag()'s signature are
 // used here; the GT911-specific field semantics don't apply to this board.
 #include "board/gt911_diag.h"
+#include "hw_bridge.h"
 
 namespace board {
 
@@ -39,5 +40,9 @@ void ApplyCalibrationOrAutoScale(const config::AppConfig& /*cfg*/) {}
 // Not a GT911 — there's nothing to read. read_ok stays false; the debug log's web UI
 // already treats that as "unavailable" rather than erroring.
 Gt911Diag ReadGt911Diag() { return Gt911Diag{}; }
+
+uint8_t PollTwoFingerContacts(int32_t out_x[2], int32_t out_y[2]) {
+    return p4_hw::GetTouchPoints(out_x, out_y, 2);
+}
 
 } // namespace board

@@ -12,4 +12,10 @@ namespace p4_hw {
 lv_display_t* Begin(uint16_t rotation);
 void SetBacklightPercent(int percent);
 
+// Raw, untracked touch contacts (not the single tracked finger LVGL's own indev sees),
+// already mapped to the active rotation the same way normal touch is — see
+// gsl3680_touch::getTouches() for why this is independent of the single-finger path.
+// Returns how many of out_x/out_y (each sized max_points) were filled.
+uint8_t GetTouchPoints(int32_t* out_x, int32_t* out_y, uint8_t max_points);
+
 } // namespace p4_hw

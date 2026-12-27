@@ -63,5 +63,11 @@ changes — re-check against upstream before ever re-pinning this library to a n
 release; it may pick up chip-revision-aware defaults and/or New Panel support on its own
 by then.
 
+4. **`gsl3680_touch.h`/`.cpp` — added `getTouches()`.** Not a fix, an addition: a second,
+   independent read method reporting up to N raw contacts (not just the one `getTouch()`
+   tracks), for openwb-display's own pinch-zoom/pan gesture on the power-history graph.
+   See its doc comment for why this didn't need to touch `getTouch()` or its single-finger
+   tracking at all.
+
 GSL3680 touch controller firmware is deliberately **not** vendored here — see
 `tools/p4_firmware_installer/README.md`.

@@ -64,6 +64,20 @@ public:
     // misbehaves.
     bool getTouch(uint16_t *x, uint16_t *y, uint8_t *fingersOut = nullptr);
 
+    // Raw, untracked contacts in native panel coordinates (800x1280, portrait) — up to
+    // `max_contacts` of whichever the controller reports this scan. Returns how many
+    // were decoded (0 on a failed read, or if none are down).
+    //
+    // Deliberately separate from getTouch(): a 2-finger pinch/pan gesture only needs the
+    // distance and midpoint between whichever two contacts are present each frame, which
+    // is symmetric in the two points and so doesn't care which finger is which — unlike
+    // getTouch()'s single tracked finger, this isn't affected by the controller's own
+    // unstable slot order (see getTouch()'s "follow the same finger" comment in the
+    // .cpp). No filtering/dropout-bridging/tracking state either: a gesture is transient
+    // enough that an occasional skipped frame is harmless, and the caller already needs
+    // its own previous-frame state for the pinch/pan delta anyway.
+    uint8_t getTouches(uint16_t *x, uint16_t *y, uint8_t max_contacts);
+
     // Kept for source compatibility; rotation is the display's mapTouch()'s job.
     void set_rotation(uint8_t) {}
 

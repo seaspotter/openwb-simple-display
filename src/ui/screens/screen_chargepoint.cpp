@@ -449,6 +449,9 @@ void ShowSettingsPopup(ChargepointCardWidgets* widgets) {
     lv_obj_t* title = lv_msgbox_add_title(mbox, ModeTitle(widgets->current_mode));
     theme::ApplyMsgboxFont(title);
     lv_msgbox_add_close_button(mbox);
+    // After the header exists, not right after create() — StyleMsgbox restyles it too,
+    // and it's only created lazily by add_title()/add_close_button() above.
+    theme::StyleMsgbox(mbox);
     lv_obj_t* content = lv_msgbox_get_content(mbox);
     // Scrollable by default, unlike every other container in this file — with the
     // display's low touch-scroll threshold (LV_INDEV_DEF_SCROLL_LIMIT), the buttonmatrix

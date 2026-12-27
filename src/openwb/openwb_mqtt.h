@@ -70,5 +70,14 @@ void SetPvLimitAmount(uint8_t chargepoint_id, float amount_kwh);
 // openWB reports max_price_eco in ct/kWh but the write topic expects EUR/kWh.
 void SetMaxPriceEcoCt(uint8_t chargepoint_id, float price_ct);
 
+// JC8012P4A1C-only power-history graph's "Heute" (day) mode: issues openWB's getDailyLog
+// command for `date_yyyymmdd` ("YYYYMMDD") and (re)subscribes this project to that date's
+// reply topic first, so a fast answer isn't missed. The reply lands asynchronously in
+// state::AppState's day graph buffer — see screen_status.cpp for how the UI polls it.
+// A no-op on every other board (see openwb_mqtt.cpp's own kMqttBufferSize comment for
+// why this feature is gated at all) — safe to call unconditionally from net_task.cpp,
+// which is shared between boards.
+void RequestDailyLog(const char* date_yyyymmdd);
+
 } // namespace mqtt
 } // namespace openwb
