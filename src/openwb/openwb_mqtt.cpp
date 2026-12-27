@@ -875,6 +875,7 @@ void HandleGraphMessage(const char* chunk_suffix, const uint8_t* payload, size_t
 void HandleDailyLogMessage(const char* date_in_topic) {
     if (g_daily_log_sink.length() == 0) {
         util::LogWarn(kTag, "daily log payload empty");
+        state::State().SetDayGraphSamples(date_in_topic, nullptr, 0);
         return;
     }
 
@@ -914,17 +915,9 @@ void HandleDailyLogMessage(const char* date_in_topic) {
     DeserializationError err =
         deserializeJson(doc, reinterpret_cast<const char*>(g_daily_log_sink.data()), g_daily_log_sink.length(),
                          DeserializationOption::Filter(filter));
-    // TEMP DIAGNOSTIC (remove once the "day view only shows a few hours" report is
-    // root-caused): sink length is what GrowableByteSink actually captured off the wire;
-    // entries_in_doc is what survived the filtered parse — comparing both against what's
-    // really on the broker (confirmed via mosquitto_sub: a full day so far parses to all
-    // its entries off-device) narrows down which stage is dropping data.
-    char diag[160];
-    snprintf(diag, sizeof(diag), "daily log: sink_len=%u err=%s entries_in_doc=%u", (unsigned)g_daily_log_sink.length(),
-             err.c_str(), (unsigned)doc["entries"].as<JsonArrayConst>().size());
-    util::LogInfo(kTag, diag);
     if (err != DeserializationError::Ok) {
         util::LogWarn(kTag, "daily log payload failed to parse (truncated past the safety cap?)");
+        state::State().SetDayGraphSamples(date_in_topic, nullptr, 0);
         return;
     }
 
@@ -937,9 +930,6 @@ void HandleDailyLogMessage(const char* date_in_topic) {
         if (count >= state::AppState::kDayGraphCapacity) break;
         if (openwb::graph::ParseDailyLogEntry(entry, entries[count])) ++count;
     }
-    snprintf(diag, sizeof(diag), "daily log: parsed count=%u (of %u)", count,
-              (unsigned)doc["entries"].as<JsonArrayConst>().size());
-    util::LogInfo(kTag, diag);
     state::State().SetDayGraphSamples(date_in_topic, entries, count);
 }
 #endif

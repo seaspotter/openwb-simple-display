@@ -519,10 +519,14 @@ lv_obj_t* CreateChargepointCard(lv_obj_t* parent, uint8_t chargepoint_id, bool c
     // instead of leaving it looking like a fixed background.
     lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-    // Centers the card's rows as a group when the card is taller than their combined
-    // content height (e.g. the much taller JC8012P4A1C panel) instead of bunching them
-    // at the top with dead space below.
-    lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    if (compact) {
+        // Centers the card's rows as a group when the card is taller than their combined
+        // content height (e.g. the much taller JC8012P4A1C panel) instead of bunching them
+        // at the top with dead space below. The non-compact card (lv_pct(100) tall, used by
+        // the original portrait single-card/pager layout) keeps the default top-packed
+        // alignment so this doesn't change that board's established look.
+        lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    }
     lv_obj_set_style_pad_all(card, 10, LV_PART_MAIN);
     lv_obj_set_style_pad_top(card, 6, LV_PART_MAIN);
     lv_obj_set_style_pad_row(card, 8, LV_PART_MAIN);

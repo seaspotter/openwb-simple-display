@@ -135,12 +135,17 @@ SimpleDate TodayLocal() {
     return {local_tm.tm_year + 1900, local_tm.tm_mon + 1, local_tm.tm_mday};
 }
 
-SimpleDate StepDate(SimpleDate date, int delta_days) {
+struct tm ToTmAtNoon(SimpleDate date) {
     struct tm t {};
     t.tm_year = date.year - 1900;
     t.tm_mon = date.month - 1;
     t.tm_mday = date.day;
     t.tm_hour = 12;
+    return t;
+}
+
+SimpleDate StepDate(SimpleDate date, int delta_days) {
+    struct tm t = ToTmAtNoon(date);
     time_t epoch = mktime(&t);
     epoch += static_cast<time_t>(delta_days) * 86400;
     struct tm result {};
@@ -153,16 +158,8 @@ bool SameDate(SimpleDate a, SimpleDate b) { return a.year == b.year && a.month =
 // Noon-anchored epoch comparison (see StepDate) — simpler and less error-prone than
 // hand-rolled year/month/day comparison logic.
 bool DateAfter(SimpleDate a, SimpleDate b) {
-    struct tm ta {};
-    ta.tm_year = a.year - 1900;
-    ta.tm_mon = a.month - 1;
-    ta.tm_mday = a.day;
-    ta.tm_hour = 12;
-    struct tm tb {};
-    tb.tm_year = b.year - 1900;
-    tb.tm_mon = b.month - 1;
-    tb.tm_mday = b.day;
-    tb.tm_hour = 12;
+    struct tm ta = ToTmAtNoon(a);
+    struct tm tb = ToTmAtNoon(b);
     return mktime(&ta) > mktime(&tb);
 }
 
@@ -198,6 +195,16 @@ uint16_t FetchGraphSamples(openwb::GraphSample* /*out*/, uint16_t /*max_count*/)
 bool DayGraphIsLoading() { return false; }
 void FetchVehicleName(uint8_t /*index*/, char* out, size_t /*out_size*/) { out[0] = '\0'; }
 #endif
+
+// Shared by GestureTick and RefreshGraph — both need "whatever the current graph mode is
+// showing, as a flat buffer," and this feature's RAM budget on this board doesn't allow
+// each to keep its own kPowerGraphMaxPoints-sized static copy. `*out_samples` points at
+// the shared buffer on return; valid until the next call. Returns the sample count.
+uint16_t FetchCurrentGraphSamples(openwb::GraphSample** out_samples) {
+    static openwb::GraphSample samples[widgets::kPowerGraphMaxPoints];
+    *out_samples = samples;
+    return FetchGraphSamples(samples, widgets::kPowerGraphMaxPoints);
+}
 
 #ifdef ARDUINO_ESP32P4_DEV
 // Polls for a two-finger pinch/pan over the graph's chart area and adjusts its zoom
@@ -243,8 +250,8 @@ void GestureTick(lv_timer_t* /*timer*/) {
     // Two fingers resting still (distance unchanged) would otherwise divide by ~0 below.
     if (g_pinch_prev_distance < 1.0f) g_pinch_prev_distance = distance < 1.0f ? 1.0f : distance;
 
-    static openwb::GraphSample samples[widgets::kPowerGraphMaxPoints];
-    uint16_t total_count = FetchGraphSamples(samples, widgets::kPowerGraphMaxPoints);
+    openwb::GraphSample* samples;
+    uint16_t total_count = FetchCurrentGraphSamples(&samples);
     if (total_count == 0) return;
     uint16_t current_window = g_power_graph.zoom_window_count != 0
                                    ? std::min<uint16_t>(g_power_graph.zoom_window_count, total_count)
@@ -345,8 +352,8 @@ void RefreshGraph() {
     if (lv_tick_get() - last_refresh_ms < kPowerGraphRefreshIntervalMs) return;
     last_refresh_ms = lv_tick_get();
 
-    static openwb::GraphSample samples[widgets::kPowerGraphMaxPoints];
-    uint16_t count = FetchGraphSamples(samples, widgets::kPowerGraphMaxPoints);
+    openwb::GraphSample* samples;
+    uint16_t count = FetchCurrentGraphSamples(&samples);
     widgets::SetPowerHistorySamples(g_power_graph, samples, count);
 
     // Real vehicle names (retained "openWB/vehicle/{id}/name") arrive independently of
