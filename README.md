@@ -2,10 +2,12 @@
 
 [![Build and test](https://github.com/seaspotter/openwb-simple-display/actions/workflows/build.yml/badge.svg)](https://github.com/seaspotter/openwb-simple-display/actions/workflows/build.yml)
 
-Ein kleines ESP32-S3-Touchscreen-Display für [openWB](https://openwb.de/)-Ladestationen:
+Ein kleines ESP32-Touchscreen-Display für [openWB](https://openwb.de/)-Ladestationen:
 Ladepunkt-Status auf einen Blick, Touch-/Wisch-Steuerung von Lademodus, Ladestrom und
 Sperrzustand, eine lokale Weboberfläche für Geräteeinstellungen sowie browserbasierte
-(ohne Toolchain) Firmware-Installation und -Updates.
+(ohne Toolchain) Firmware-Installation und -Updates. Läuft auf zwei Boards — einem
+kleinen 4″-Hochformat-Display und einem größeren 10,1″-Querformat-Display mit
+zusätzlichem Live-Leistungsverlauf-Diagramm, siehe [Hardware](#hardware) unten.
 
 **Dies ist kein offizielles Produkt der openWB GmbH & Co. KG.** Der Autor arbeitet jedoch
 eng mit dem openWB-Team zusammen und entwickelt auch darüber hinaus Software für das
@@ -31,8 +33,20 @@ installierbar — aktuelle Version siehe [Changelog](https://seaspotter.github.i
 
 ## Hardware
 
+Zwei unterstützte Boards, beide über USB-C mit Strom versorgt:
+
 - **Guition ESP32-4848S040C** — ESP32-S3, 4″ 480×480 IPS-Touch-Panel (ST7701S RGB/DPI,
-  GT911 kapazitiver Touch), USB-C-Stromversorgung. Aktuell das einzig unterstützte Board.
+  GT911 kapazitiver Touch). Hochformat, eine Ladepunkt-Karte auf einmal.
+- **Guition JC8012P4A1C-I-W-Y** — ESP32-P4, 10,1″ 800×1280 MIPI-DSI-Touch-Panel
+  (JD9365-Panel, GSL3680 kapazitiver Touch), WLAN über einen separaten
+  ESP32-C6-Co-Prozessor (SDIO). Querformat: Energiefluss-Leiste, ein
+  Live-Leistungsverlauf-Diagramm (Pinch-Zoom/Pan per Zwei-Finger-Geste) und bis zu drei
+  Ladepunkt-Karten nebeneinander, bei mehr per Wisch-Zeile erreichbar. Frisch
+  ausgelieferte Einheiten brauchen ggf. einmalig ein Firmware-Update des
+  WLAN-Co-Prozessors — siehe `tools/p4_firmware_installer/README.md`. Der Tagesverlauf
+  („Heute"-Ansicht) ist im UI vorhanden, aber noch deaktiviert (siehe dortiger
+  Kommentar in `src/ui/screens/screen_status.cpp`); nur die Live-Ansicht ist aktuell
+  nutzbar.
 
 ## Softwarevoraussetzungen (deine openWB-Installation)
 
@@ -49,8 +63,10 @@ Git-Submodul für die Board-Definition — also mit `--recurse-submodules` klone
 nach einem einfachen Klon `git submodule update --init` ausführen.
 
 ```sh
-pio run -e guition_4848s040c          # bauen
+pio run -e guition_4848s040c            # bauen (ESP32-S3-Board)
 pio run -e guition_4848s040c -t upload  # über USB-C flashen
+pio run -e guition_jc8012p4a1           # bauen (ESP32-P4-Board)
+pio run -e guition_jc8012p4a1 -t upload # über USB-C flashen
 pio test -e native_test                 # Host-seitige Unit-Tests ausführen
 ```
 
@@ -95,7 +111,10 @@ bei jedem Push automatisiert (siehe Build-Status-Badge oben).
 ## Projektstruktur
 
 ```
-src/board/    Hardware-Bring-up: Display-Treiber, Touch-Treiber, Pin-Zuordnung
+src/board/    Hardware-Bring-up fürs ESP32-S3-Board: Display-Treiber, Touch-Treiber,
+              Pin-Zuordnung
+src/board_p4/ Dasselbe für das ESP32-P4-Board — eigene Implementierung derselben
+              board::-Schnittstelle, nicht Teil von src/board/
 src/config/   Persistente Einstellungen (NVS), gemeinsam genutzt von Captive Portal
               und Web-UI
 src/net/      WLAN-Einrichtung, Netzwerk-Task
@@ -114,7 +133,9 @@ docs/         GitHub-Pages-Seite: Startseite, Anleitung, Web-Installer, Release-
 
 ## Fehlerbehebung
 
-**Hintergrundbeleuchtung bleibt nach einem Update dunkel oder schwarz:** Die
+**Hintergrundbeleuchtung bleibt nach einem Update dunkel oder schwarz (nur
+ESP32-4848S040C — das ESP32-P4-Board dimmt über einen anderen Mechanismus ohne
+einstellbare PWM-Frequenz):** Die
 PWM-Taktfrequenz der Hintergrundbeleuchtung (`PWM_FREQ_BCKL`,
 `lib/esp32_smartdisplay/include/esp32_smartdisplay.h`) ist fest im Programm
 einkompiliert, aber nicht jede Einheit verträgt denselben Wert gleich gut — die
