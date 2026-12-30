@@ -74,7 +74,14 @@ inline const Palette kDarkPalette = {
 // energy-flow colors untouched; only the neutral bg/panel/border/text/muted tones that
 // read as "white"/"gray" are shifted). Starting values, tuned by eye without a color
 // meter — expect another pass or two on real hardware to dial in.
-#ifdef ARDUINO_ESP32P4_DEV
+//
+// Gated separately from ARDUINO_ESP32P4_DEV (which this file still uses below, same as
+// every other P4-only feature) because this correction is specific to one physical
+// panel's optical properties, not to the chip/layout — a desktop-rendered screenshot of
+// this board (sim_screenshot_p4) has no blue cast to compensate for, so applying it there
+// just looks like an unexplained amber tint (confirmed: it does). Only the real P4
+// firmware env defines OPENWB_P4_WARM_PALETTE.
+#ifdef OPENWB_P4_WARM_PALETTE
 inline const Palette kLightPaletteP4 = {
     .bg = lv_color_make(0xeb, 0xd3, 0x9e),
     .panel = lv_color_make(0xff, 0xe2, 0xaa),
@@ -101,7 +108,7 @@ inline const Palette kLightPaletteP4 = {
 #endif
 
 inline const Palette& Colors(bool dark_mode) {
-#ifdef ARDUINO_ESP32P4_DEV
+#ifdef OPENWB_P4_WARM_PALETTE
     if (!dark_mode) return kLightPaletteP4;
 #endif
     return dark_mode ? kDarkPalette : kLightPalette;

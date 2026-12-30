@@ -35,6 +35,13 @@ bool PollRawTouchPress(int32_t* /*out_x*/, int32_t* /*out_y*/) { return false; }
 void ApplyCalibrationOrAutoScale(const config::AppConfig& /*cfg*/) {}
 bool WasGt911RescaleDisabled() { return false; }
 
+#ifdef ARDUINO_ESP32P4_DEV
+// Same "no equivalent input source on a host build" reasoning as the touch stubs above —
+// only built for sim_screenshot_p4, which seeds its graph with fake data directly rather
+// than needing a live pinch/pan gesture.
+uint8_t PollTwoFingerContacts(int32_t* /*out_x*/, int32_t* /*out_y*/) { return 0; }
+#endif
+
 } // namespace board
 
 namespace net {

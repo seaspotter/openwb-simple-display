@@ -989,8 +989,13 @@ esp_err_t chipguy_lcd_dpi_panel_resume(esp_lcd_panel_handle_t panel)
     if (!dpi_panel->paused) return ESP_OK;
 
     // Same order as dpi_panel_init(): arm the DMA, then video mode, then the
-    // bridge's DPI output.  A layout or raster band set while paused is
-    // applied here, as the frame-done handler would have.
+    // bridge's DPI output.  A layout, raster band, or custom block list set
+    // while paused is applied here, as the frame-done handler would have —
+    // mirroring dma_block_done_cb's own layout/raster/blocks_pending handling
+    // (this function's original copy only had the first two, so a block list
+    // set while paused sat un-applied until whatever frame-done ISR happened
+    // to fire after the next resume(), rather than being ready as soon as
+    // resume() itself returns).
     portENTER_CRITICAL(&dpi_panel->layout_lock);
     if (dpi_panel->layout_pending) {
         dpi_panel->layout = dpi_panel->pending_layout;
@@ -1000,6 +1005,12 @@ esp_err_t chipguy_lcd_dpi_panel_resume(esp_lcd_panel_handle_t panel)
     if (dpi_panel->raster_pending) {
         dpi_panel->raster = dpi_panel->pending_raster;
         dpi_panel->raster_pending = false;
+        dpi_panel->cfg_gen++;
+    }
+    if (dpi_panel->blocks_pending) {
+        dpi_panel->blocks = dpi_panel->pending_blocks;
+        dpi_panel->n_blocks = dpi_panel->pending_n_blocks;
+        dpi_panel->blocks_pending = false;
         dpi_panel->cfg_gen++;
     }
     portEXIT_CRITICAL(&dpi_panel->layout_lock);

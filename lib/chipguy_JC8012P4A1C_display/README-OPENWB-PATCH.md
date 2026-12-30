@@ -69,5 +69,20 @@ by then.
    See its doc comment for why this didn't need to touch `getTouch()` or its single-finger
    tracking at all.
 
+5. **`esp_lcd_panel_dpi_bb.c` — `chipguy_lcd_dpi_panel_resume()`'s pending-state
+   handling.** Found by an automated PR review, not hardware: `resume()` applied a
+   pending layout or raster band (set via `chipguy_lcd_dpi_panel_set_layout()`/
+   `_set_raster()` while paused) but not a pending custom block list (set via
+   `_set_blocks()`), unlike the frame-done ISR (`dma_block_done_cb`), which applies
+   all three. A block list set while paused would sit un-applied until whatever
+   frame-done ISR happened to fire after the *next* resume() — functionally dormant
+   for openwb-display itself, since nothing in this project calls `_set_blocks()`,
+   `_pause()`, or `_resume()` (that's this library's own unused "terminal" custom-
+   block-list feature, not our LVGL framebuffer path), but fixed anyway for
+   correctness and because any downstream project pairing this library's pause/
+   resume with its terminal mode would hit it. Fixed by applying `blocks_pending`
+   alongside `layout_pending`/`raster_pending` in `resume()`'s existing critical
+   section, matching the ISR's own three-way handling.
+
 GSL3680 touch controller firmware is deliberately **not** vendored here — see
 `tools/p4_firmware_installer/README.md`.

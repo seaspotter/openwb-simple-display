@@ -27,6 +27,7 @@
     <li><a href="#popup">Einstellungen-Popup</a></li>
     <li><a href="#wlan-reset">WLAN zurücksetzen</a></li>
     <li><a href="#update">Firmware-Updates</a></li>
+    <li><a href="#wiederherstellung">Gerät reagiert nicht mehr</a></li>
     <li><a href="#weboberflaeche">Weboberfläche</a></li>
     <li><a href="#pin">PIN-Schutz</a></li>
     <li><a href="#darstellung">Hell/Dunkel &amp; automatischer Wechsel</a></li>
@@ -96,6 +97,22 @@
       zusätzlich oder anders ist. Energiefluss-Leiste und Ladepunkt-Karten (siehe
       <a href="#flow">Energiefluss-Diagramm</a> und
       <a href="#ladepunktkarte">Ladepunkt-Karte</a>) zeigen inhaltlich dieselben Werte.</p>
+    <div class="screenshots">
+      <figure>
+        <div class="device-frame">
+          <img src="../assets/screenshot-p4-light.png"
+            alt="10,1″-Board im Querformat: Energiefluss-Leiste, Live-Leistungsverlauf-Diagramm und drei Ladepunkt-Karten, hell" />
+        </div>
+        <figcaption>Hell</figcaption>
+      </figure>
+      <figure>
+        <div class="device-frame">
+          <img src="../assets/screenshot-p4-dark.png"
+            alt="10,1″-Board im Querformat: Energiefluss-Leiste, Live-Leistungsverlauf-Diagramm und drei Ladepunkt-Karten, dunkel" />
+        </div>
+        <figcaption>Dunkel</figcaption>
+      </figure>
+    </div>
     <h3>Live-Leistungsverlauf-Diagramm</h3>
     <p>Zwischen Energiefluss-Leiste und Ladepunkt-Karten zeigt ein Diagramm den Verlauf
       der letzten rund zwei Stunden — PV, Netz, Speicher, Ladepunkte, Verbraucher,
@@ -367,6 +384,29 @@
       eine Einschränkung der verwendeten Display-Bibliothek bei gleichzeitigem
       Flash-Zugriff; eine Behebung würde einen eigenen, am Gerät selbst geschriebenen
       Display-Treiber erfordern und ist aktuell nicht geplant.</div>
+  </section>
+
+  <section class="panel" id="wiederherstellung">
+    <h2>Gerät reagiert nicht mehr</h2>
+    <p>Bleibt das Display nach einem Flash-Vorgang dunkel oder startet immer wieder neu,
+      lässt es sich unabhängig vom Inhalt des Flash-Speichers über den Browser-Installer
+      (<a href="../">Startseite</a>) zurückholen, sofern es per USB-Kabel am Rechner
+      hängt — der Chip selbst lässt sich dafür manuell in seinen Programmiermodus
+      versetzen:</p>
+    <ol class="steps">
+      <li>Taste <strong>BOOT</strong> gedrückt halten.</li>
+      <li>Währenddessen kurz <strong>RESET</strong> drücken und wieder loslassen.</li>
+      <li><strong>BOOT</strong> erst danach loslassen — der Chip startet jetzt im
+        Programmiermodus, unabhängig davon, was vorher auf ihm lief.</li>
+      <li>Im Browser-Installer wie gewohnt verbinden und neu installieren (bei
+        anhaltenden Problemen zusätzlich „Erase device" aktivieren).</li>
+    </ol>
+    <p><small>Auf dem 10,1″-Board (JC8012P4A1C) sind BOOT und RESET zwei eigene,
+      beschriftete Taster auf der Platine. Eine dritte Taste dort gehört zum
+      Akku-Lademanagement-Chip und hat mit dem eigentlichen Prozessor nichts zu tun — sie
+      hilft bei einer Wiederherstellung nicht. Auf dem 4″-Board (4848S040C) reicht in aller
+      Regel bereits die BOOT-Taste allein (per USB-Kabel automatisch neu gestartet) — die
+      obigen vier Schritte sind nur nötig, falls das allein nicht reicht.</small></p>
   </section>
 
   <section class="panel" id="weboberflaeche">
