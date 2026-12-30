@@ -419,7 +419,10 @@ async function waitForDeviceThenReload(statusElementId) {
   // (it reboots right after responding) — wait a beat before polling, or the first few
   // attempts would just hit the still-live old instance and return immediately.
   await new Promise((resolve) => setTimeout(resolve, 4000));
-  for (let i = 0; i < 30; i++) {
+  // Up to ~3 minutes total: a plain app restart is back in seconds, but a board whose
+  // WiFi needs longer to reassociate (observed on the P4's hosted-over-SDIO link) can
+  // still take over a minute just to answer its first request again.
+  for (let i = 0; i < 50; i++) {
     try {
       const res = await fetchWithTimeout("/api/info", 2000);
       if (res.ok) {
@@ -431,7 +434,23 @@ async function waitForDeviceThenReload(statusElementId) {
     }
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
-  setStatus("Gerät antwortet noch nicht — Seite bei Bedarf manuell neu laden.");
+
+  // Falls back to a manual reload rather than leaving the page on its stale
+  // pre-restart state indefinitely — a toast alone (2.5s) could easily be missed during
+  // a wait this long, so a status element is required here, not optional.
+  if (statusEl) {
+    statusEl.textContent = "Gerät antwortet noch nicht. ";
+    const link = document.createElement("a");
+    link.href = "#";
+    link.textContent = "Jetzt neu laden";
+    link.addEventListener("click", (e) => {
+      e.preventDefault();
+      location.reload();
+    });
+    statusEl.appendChild(link);
+  } else {
+    showToast("Gerät antwortet noch nicht — Seite bei Bedarf manuell neu laden.");
+  }
 }
 
 async function saveAndRestart(statusElementId) {
@@ -618,7 +637,7 @@ async function calibrateTouch() {
   status.textContent = "Am Display: nacheinander auf die zwei angezeigten Punkte tippen.";
 }
 
-document.getElementById("save-restart-btn").addEventListener("click", () => saveAndRestart());
+document.getElementById("save-restart-btn").addEventListener("click", () => saveAndRestart("save-restart-status"));
 document.getElementById("reset-defaults-btn").addEventListener("click", resetSettingsToDefaults);
 document.getElementById("check-update-btn").addEventListener("click", checkForUpdate);
 document.getElementById("reset-wifi-btn").addEventListener("click", resetWifi);
