@@ -667,6 +667,12 @@ bool IsLandscapeWide() {
 // more than this pages/swipes, same as the portrait layout's one-card-per-page.
 constexpr uint8_t kLandscapeCardsPerPage = 3;
 
+// Shared by CreateChargepointRow, BuildLandscapeStatusScreen and ComputeLandscapeCardWidth
+// below — a single source of truth so the three stay in sync; drifting apart would silently
+// overflow the row or leave a gap, not fail to build.
+constexpr lv_coord_t kLandscapeScreenPad = 12;
+constexpr lv_coord_t kLandscapeCardGap = 12;
+
 // Transparent flex row, full width, only as tall as the (compact, fixed-height)
 // chargepoint cards inside it need — unlike widgets::CreateGroupRow, the cards inside
 // flex-grow horizontally to share the row's width evenly.
@@ -675,7 +681,7 @@ lv_obj_t* CreateChargepointRow(lv_obj_t* parent) {
     lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(row, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(row, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_column(row, 12, LV_PART_MAIN);
+    lv_obj_set_style_pad_column(row, kLandscapeCardGap, LV_PART_MAIN);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
     lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
@@ -730,14 +736,12 @@ void CreatePowerHistoryGraphPanel(lv_obj_t* parent) {
 // card width regardless of how many cards actually exist, so 1 or 2 configured
 // chargepoints stay the same size a 3rd would make them, just centered in the row with
 // blank space either side, instead of stretching to fill it.
-// CreateChargepointRow's own pad_all(0)/pad_column(12) account for the rest of the row's
-// width; kScreenPad mirrors BuildLandscapeStatusScreen's own pad_all.
+// CreateChargepointRow's own pad_all(0)/pad_column accounts for the rest of the row's
+// width; kLandscapeScreenPad mirrors BuildLandscapeStatusScreen's own pad_all.
 lv_coord_t ComputeLandscapeCardWidth() {
-    constexpr lv_coord_t kScreenPad = 12;
-    constexpr lv_coord_t kCardGap = 12;
     lv_display_t* disp = lv_display_get_default();
-    lv_coord_t row_width = lv_display_get_horizontal_resolution(disp) - 2 * kScreenPad;
-    return (row_width - kCardGap * (kLandscapeCardsPerPage - 1)) / kLandscapeCardsPerPage;
+    lv_coord_t row_width = lv_display_get_horizontal_resolution(disp) - 2 * kLandscapeScreenPad;
+    return (row_width - kLandscapeCardGap * (kLandscapeCardsPerPage - 1)) / kLandscapeCardsPerPage;
 }
 
 // Landscape layout: status bar, flow panel, power-history graph, then chargepoint cards
@@ -750,7 +754,7 @@ lv_coord_t ComputeLandscapeCardWidth() {
 // to the full row width.
 void BuildLandscapeStatusScreen(lv_obj_t* screen, uint8_t chargepoint_count) {
     lv_obj_set_flex_flow(screen, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_all(screen, 12, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(screen, kLandscapeScreenPad, LV_PART_MAIN);
     lv_obj_set_style_pad_row(screen, 10, LV_PART_MAIN);
 
     lv_obj_t* status_bar = widgets::CreateStatusBar(screen);

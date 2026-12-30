@@ -1151,6 +1151,30 @@ void Loop() {
         Connect();
         return;
     }
+#ifdef ARDUINO_ESP32P4_DEV
+    // A vehicle name topic is retained, so a fresh SUBSCRIBE should always get it back —
+    // but this board's own weak RSSI means a subscribe burst right after a reconnect (see
+    // Subscribe()'s own vehicle-name loop) occasionally loses one, leaving that legend
+    // entry on its "Fahrzeug N" fallback indefinitely (reproduced live: names never
+    // self-recovered without a full reboot). Re-issuing the subscribe for whichever
+    // vehicles still have no name, every kVehicleNameRetryIntervalMs, is a cheap, safe way
+    // to self-heal that without touching the underlying link instability — MQTT redelivers
+    // a topic's retained message on every SUBSCRIBE, whether or not already subscribed.
+    constexpr uint32_t kVehicleNameRetryIntervalMs = 30000;
+    static uint32_t last_vehicle_name_retry_ms = 0;
+    uint32_t now_ms = millis();
+    if (now_ms - last_vehicle_name_retry_ms >= kVehicleNameRetryIntervalMs) {
+        last_vehicle_name_retry_ms = now_ms;
+        for (uint8_t i = 0; i < openwb::GraphSample::kMaxVehicles; ++i) {
+            char name[24];
+            state::State().GetVehicleName(i, name, sizeof(name));
+            if (name[0] != '\0') continue;
+            char topic[32];
+            snprintf(topic, sizeof(topic), "openWB/vehicle/%u/name", i);
+            g_mqtt.subscribe(topic);
+        }
+    }
+#endif
     // PubSubClient::loop() reads at most one queued MQTT packet per call (confirmed in
     // its source: `if (_client->available())`, not a `while`). The net task only calls
     // Loop() once per 50ms tick, so a burst of topics changing together (e.g. several
