@@ -15,10 +15,11 @@
   </picture>
   <h1>openWB Simple Display</h1>
   <p class="subtitle">
-    Ein kleines ESP32-S3-Touchscreen-Display für <a href="https://openwb.de/">openWB</a>-
+    Ein kleines ESP32-Touchscreen-Display für <a href="https://openwb.de/">openWB</a>-
     Ladestationen: Ladepunkt-Status auf einen Blick, Touch-Steuerung von Lademodus,
     Ladestrom und Sperrzustand — ohne App, ohne Cloud, direkt über MQTT mit deiner
-    eigenen openWB-Installation verbunden.
+    eigenen openWB-Installation verbunden. Läuft auf zwei Boards, siehe
+    <a href="#hardware">Hardware</a> unten.
   </p>
 
   <nav class="quicklinks">
@@ -78,6 +79,9 @@
         (ca. 1–2 Minuten).</li>
     </ol>
     <a class="button" href="install/">Firmware installieren</a>
+    <p><small>Funktioniert für beide unterstützten Boards (siehe
+      <a href="#hardware">Hardware</a> unten) — der Installer erkennt automatisch,
+      welches Board angeschlossen ist.</small></p>
   </section>
 
   <section class="panel" id="einrichtung">
@@ -160,15 +164,21 @@
     </div>
   </section>
 
-  <section class="panel">
+  <section class="panel" id="hardware">
     <h2>Hardware</h2>
     <div class="status-row"><span>Board</span><span class="value">Guition/Sunton ESP32-4848S040C</span></div>
-    <div class="status-row"><span>Display</span><span class="value">4&Prime; 480&times;480 Touch</span></div>
+    <div class="status-row"><span>Display</span><span class="value">4&Prime; 480&times;480 Touch, Hochformat</span></div>
     <div class="status-row"><span>Stromversorgung</span><span class="value">USB-C</span></div>
-    <p><small>Gibt es baugleich unter mehreren Händlernamen (Guition, Sunton) und in
-      einer Variante mit eingebauten Relais für Smart-Switch-Anwendungen — für dieses
-      Projekt reicht die einfache Version ohne Relais. Wo man sie bekommt, passende
-      Gehäuse/Halterungen und Details zur Stromversorgung: siehe
+    <div class="status-row"><span>Board</span><span class="value">Guition JC8012P4A1C-I-W-Y</span></div>
+    <div class="status-row"><span>Display</span><span class="value">10,1&Prime; 800&times;1280 Touch, Querformat</span></div>
+    <div class="status-row"><span>Stromversorgung</span><span class="value">USB-C</span></div>
+    <p><small>Das größere Board (ESP32-P4) zeigt im Querformat zusätzlich eine
+      Energiefluss-Leiste mit Live-Leistungsverlauf-Diagramm (Pinch-Zoom/Pan per
+      Zwei-Finger-Geste) und bis zu drei Ladepunkt-Karten nebeneinander. Gibt es das
+      4″-Board baugleich unter mehreren Händlernamen (Guition, Sunton) und in einer
+      Variante mit eingebauten Relais für Smart-Switch-Anwendungen — für dieses Projekt
+      reicht jeweils die einfache Version ohne Relais. Wo man beide Boards bekommt,
+      passende Gehäuse/Halterungen und Details zur Stromversorgung: siehe
       <a href="anleitung/#hardware">Anleitung</a>.</small></p>
   </section>
 

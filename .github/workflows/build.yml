@@ -25,7 +25,7 @@ jobs:
       - name: Install PlatformIO
         run: pip install -U platformio
       - name: Build firmware
-        run: pio run -e guition_4848s040c
+        run: pio run -e guition_4848s040c -e guition_jc8012p4a1
 
   native-tests:
     runs-on: ubuntu-latest

@@ -1,8 +1,15 @@
 #!/usr/bin/env python3
 """Packages a PlatformIO build into docs/firmware/ and writes the ESP Web Tools install
 manifest (docs/manifest.json) and the device-facing OTA manifest
-(docs/firmware/ota/manifest.json), signing the firmware's sha256 digest with the
+(docs/firmware/ota/manifest.json, or docs/firmware/ota/<board-slug>/manifest.json for a
+non-default board — see --board-slug), signing the firmware's sha256 digest with the
 project's Ed25519 release key via `openssl` (see include/ota_signing_pubkey.h).
+
+Run once per board per release (pages.yml does this): each run adds/replaces that
+board's entry in the shared install manifest, and writes that board's own OTA manifest
+— devices only ever fetch the OTA manifest for their own board (see
+DEFAULT_OTA_MANIFEST_URL in include/app_config_build.h), so there's no risk of one
+board being offered another's firmware.
 
 Usage:
     python3 merge_firmware.py --build-dir .pio/build/guition_4848s040c \\
@@ -17,6 +24,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+# The board every already-deployed device defaults to before this script supported more
+# than one — its artifact/manifest paths must stay exactly where they've always been, so
+# those devices' existing (compiled-in) ota_manifest_url keeps working unchanged.
+DEFAULT_BOARD_SLUG = "guition_4848s040c"
 
 
 def parse_partitions_csv(path: Path):
@@ -57,6 +69,28 @@ def sign_digest_hex(digest_hex: str, private_key_file: Path) -> str:
         return sig_path.read_bytes().hex()
 
 
+def upsert_install_manifest(docs_dir: Path, version: str, chip_family: str, build_entry: dict):
+    """Adds/replaces `build_entry` (keyed by chipFamily) in docs/manifest.json, preserving
+    whatever other boards' entries a previous run (earlier in this same release) already
+    wrote — each board calls this script once, and ESP Web Tools' install manifest format
+    supports multiple "builds" entries, picking the one matching the connected chip."""
+    manifest_path = docs_dir / "manifest.json"
+    if manifest_path.exists():
+        manifest = json.loads(manifest_path.read_text())
+    else:
+        manifest = {
+            "name": "openwb-simple-display",
+            # See new_install_prompt_erase's comment at its original call site (now
+            # inlined below) for why this is set.
+            "new_install_prompt_erase": True,
+            "builds": [],
+        }
+    manifest["version"] = version
+    manifest["builds"] = [b for b in manifest["builds"] if b.get("chipFamily") != chip_family]
+    manifest["builds"].append(build_entry)
+    manifest_path.write_text(json.dumps(manifest, indent=2))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--build-dir", required=True, type=Path)
@@ -64,7 +98,11 @@ def main():
     parser.add_argument("--version", required=True)
     parser.add_argument("--base-url", required=True,
                          help="e.g. https://<user>.github.io/openwb-simple-display")
-    parser.add_argument("--board-slug", default="guition_4848s040c")
+    parser.add_argument("--board-slug", default=DEFAULT_BOARD_SLUG)
+    parser.add_argument("--partitions-file", default="partitions.csv",
+                         help="Project-relative path to this board's partitions.csv.")
+    parser.add_argument("--chip-family", default="ESP32-S3",
+                         help="ESP Web Tools chipFamily for this board, e.g. ESP32-P4.")
     parser.add_argument("--private-key-file", type=Path, default=None,
                          help="Ed25519 private key (PEM) to sign the release with. "
                               "Required unless --allow-unsigned is passed.")
@@ -80,55 +118,64 @@ def main():
     if args.private_key_file is None and not args.allow_unsigned:
         sys.exit("error: --private-key-file is required (or pass --allow-unsigned)")
 
+    is_default_board = args.board_slug == DEFAULT_BOARD_SLUG
+
     project_dir = args.project_dir.resolve()
     build_dir = args.build_dir.resolve()
     docs_dir = project_dir / "docs"
     firmware_dir = docs_dir / "firmware"
-    firmware_dir.mkdir(parents=True, exist_ok=True)
-    (firmware_dir / "ota").mkdir(parents=True, exist_ok=True)
+    # Only the default board's OTA manifest keeps the original unnested path — see
+    # DEFAULT_BOARD_SLUG's comment.
+    ota_dir = firmware_dir / "ota" if is_default_board else firmware_dir / "ota" / args.board_slug
+    ota_dir.mkdir(parents=True, exist_ok=True)
 
-    partitions = parse_partitions_csv(project_dir / "partitions.csv")
+    partitions = parse_partitions_csv(project_dir / args.partitions_file)
 
     bootloader_src = build_dir / "bootloader.bin"
     partitions_bin_src = build_dir / "partitions.bin"
     app_src = build_dir / "firmware.bin"
     littlefs_src = build_dir / "littlefs.bin"
 
+    # Bootloader/partition-table binaries and the littlefs image are board-specific (a
+    # different chip, a different partition layout) — namespaced by board_slug so two
+    # boards' releases don't overwrite each other's in the shared docs/firmware/
+    # directory. The default board keeps its original unnamespaced filenames so its
+    # already-published install manifest links don't break.
+    bootloader_name = "bootloader.bin" if is_default_board else f"{args.board_slug}-bootloader.bin"
+    partitions_bin_name = "partitions.bin" if is_default_board else f"{args.board_slug}-partitions.bin"
+    littlefs_name = "littlefs.bin" if is_default_board else f"{args.board_slug}-littlefs.bin"
     app_name = f"openwb-simple-display-{args.version}-{args.board_slug}.bin"
+
     for src, dest_name in (
-        (bootloader_src, "bootloader.bin"),
-        (partitions_bin_src, "partitions.bin"),
+        (bootloader_src, bootloader_name),
+        (partitions_bin_src, partitions_bin_name),
         (app_src, app_name),
-        (littlefs_src, "littlefs.bin"),
+        (littlefs_src, littlefs_name),
     ):
         if not src.exists():
             raise SystemExit(f"expected build artifact missing: {src}")
         (firmware_dir / dest_name).write_bytes(src.read_bytes())
 
     # Bootloader/partition-table offsets are fixed by convention; app/littlefs come
-    # from partitions.csv.
-    install_manifest = {
-        "name": "openwb-simple-display",
-        "version": args.version,
-        # ESP Web Tools >=10.2 only shows the "erase before install" choice when this is
-        # set — without it, it silently always erases on first install (confirmed by
-        # reading install-dialog's own source: the prompt step is skipped entirely and
-        # _startInstall(true) is called directly). "new_install_skip_erase" is this
-        # option's deprecated old name, still recognized but logged as a warning.
-        "new_install_prompt_erase": True,
-        "builds": [
-            {
-                "chipFamily": "ESP32-S3",
-                "parts": [
-                    {"path": f"firmware/bootloader.bin", "offset": 0x0},
-                    {"path": f"firmware/partitions.bin", "offset": 0x8000},
-                    {"path": f"firmware/{app_name}", "offset": partitions["app0"][0]},
-                    {"path": f"firmware/littlefs.bin", "offset": partitions["littlefs"][0]},
-                ],
-            }
+    # from this board's own partitions file.
+    #
+    # ESP Web Tools >=10.2 only shows the "erase before install" choice when
+    # new_install_prompt_erase is set on the manifest — without it, it silently always
+    # erases on first install (confirmed by reading install-dialog's own source: the
+    # prompt step is skipped entirely and _startInstall(true) is called directly).
+    # "new_install_skip_erase" is this option's deprecated old name, still recognized
+    # but logged as a warning. upsert_install_manifest sets it on first creation; it's
+    # not board-specific, so later runs for another board don't need to touch it again.
+    build_entry = {
+        "chipFamily": args.chip_family,
+        "parts": [
+            {"path": f"firmware/{bootloader_name}", "offset": 0x0},
+            {"path": f"firmware/{partitions_bin_name}", "offset": 0x8000},
+            {"path": f"firmware/{app_name}", "offset": partitions["app0"][0]},
+            {"path": f"firmware/{littlefs_name}", "offset": partitions["littlefs"][0]},
         ],
     }
-    (docs_dir / "manifest.json").write_text(json.dumps(install_manifest, indent=2))
+    upsert_install_manifest(docs_dir, args.version, args.chip_family, build_entry)
 
     firmware_url = f"{args.base_url}/firmware/{app_name}"
     app_sha256 = sha256_of(firmware_dir / app_name)
@@ -142,12 +189,12 @@ def main():
     # only ever replaces the app partition, never the LittleFS partition the web UI's
     # static assets live on, so devices updated purely via OTA would be stuck on
     # whatever web UI version was last written over USB, indefinitely.
-    littlefs_url = f"{args.base_url}/firmware/littlefs.bin"
-    littlefs_sha256 = sha256_of(firmware_dir / "littlefs.bin")
+    littlefs_url = f"{args.base_url}/firmware/{littlefs_name}"
+    littlefs_sha256 = sha256_of(firmware_dir / littlefs_name)
     filesystem_field = {
         "url": littlefs_url,
         "sha256": littlefs_sha256,
-        "size_bytes": (firmware_dir / "littlefs.bin").stat().st_size,
+        "size_bytes": (firmware_dir / littlefs_name).stat().st_size,
     }
 
     if args.private_key_file is not None:
@@ -168,9 +215,9 @@ def main():
         "firmware": firmware_field,
         "filesystem": filesystem_field,
     }
-    (firmware_dir / "ota" / "manifest.json").write_text(json.dumps(ota_manifest, indent=2))
+    (ota_dir / "manifest.json").write_text(json.dumps(ota_manifest, indent=2))
 
-    print(f"wrote {docs_dir / 'manifest.json'} and {firmware_dir / 'ota' / 'manifest.json'}")
+    print(f"wrote {docs_dir / 'manifest.json'} and {ota_dir / 'manifest.json'}")
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@
 
   <ul class="toc">
     <li><a href="#hardware">Hardware</a></li>
+    <li><a href="#querformat">Besonderheiten des 10,1″-Boards</a></li>
     <li><a href="#installation">Installation</a></li>
     <li><a href="#einrichtung">Ersteinrichtung</a></li>
     <li><a href="#statusleiste">Statusleiste</a></li>
@@ -33,10 +34,12 @@
 
   <section class="panel" id="hardware">
     <h2>Hardware</h2>
-    <h3>Woher bekomme ich die Hardware?</h3>
-    <p>Unterstützt wird aktuell nur das <strong>Guition/Sunton ESP32-4848S040C</strong> —
-      ein 4″ 480×480 IPS-Touch-Panel mit ST7701S-Displaytreiber und kapazitivem
-      GT911-Touch, erhältlich z.&nbsp;B. über
+    <p>Zwei unterstützte Boards — welches Board angeschlossen ist, erkennt der
+      <a href="../#installation">Browser-Installer</a> automatisch.</p>
+    <h3>4″-Board (Hochformat)</h3>
+    <p>Das <strong>Guition/Sunton ESP32-4848S040C</strong> — ein 4″ 480×480
+      IPS-Touch-Panel mit ST7701S-Displaytreiber und kapazitivem GT911-Touch, erhältlich
+      z.&nbsp;B. über
       <a href="https://www.aliexpress.com/wholesale?SearchText=ESP32-4848S040C" target="_blank" rel="noopener">AliExpress</a>
       unter mehreren Händlernamen (Guition, Sunton). Es gibt das Board auch in einer
       Variante mit eingebauten Relais für Smart-Switch-Anwendungen — für dieses Projekt
@@ -45,26 +48,70 @@
     <p><small>AliExpress-Angebote ändern sich ständig, daher ein Suchlink statt eines
       einzelnen Angebots — auf das genaue Modell und Bewertungen des Verkäufers achten.
       Keine Verbindung oder Empfehlung dieses Projekts zu einem bestimmten Händler.</small></p>
-    <h3>Stromversorgung</h3>
-    <p>Getestet und empfohlen wird ausschließlich <strong>USB-C</strong> — dasselbe Kabel
-      dient auch zum Flashen. Das Board hat laut Community-Berichten weitere
-      Stromanschlüsse (u.&nbsp;a. einen JST-Akku-Anschluss), die hier nicht getestet
-      sind:</p>
+    <p>Das Board hat laut Community-Berichten weitere Stromanschlüsse (u.&nbsp;a. einen
+      JST-Akku-Anschluss), die hier nicht getestet sind:</p>
     <div class="note">An den JST-Akku-Anschluss gehört nach übereinstimmenden
       Community-Berichten <strong>kein 5&nbsp;V</strong> — er ist für eine einzelne
       Li-Ion/LiPo-Zelle vorgesehen, 5&nbsp;V dort kann das Board beschädigen. Vor der
       Nutzung eines anderen Anschlusses als USB-C die Dokumentation des jeweiligen
       Händlers bzw. die <a href="https://community.home-assistant.io/t/guition-4-480x480-esp32-s3-4848s040-smart-display-with-lvgl/729271" target="_blank" rel="noopener">ESPHome/Home-Assistant-Community zu diesem Board</a> prüfen.</div>
+    <h3>10,1″-Board (Querformat)</h3>
+    <p>Das <strong>Guition JC8012P4A1C-I-W-Y</strong> — ein 10,1″ 800×1280
+      MIPI-DSI-Touch-Panel (JD9365-Panel, kapazitiver GSL3680-Touch) auf einem
+      ESP32-P4, z.&nbsp;B. erhältlich über
+      <a href="https://de.aliexpress.com/item/1005009086626816.html" target="_blank" rel="noopener">diesen AliExpress-Artikel</a>
+      — anders als beim 4″-Board hier ein einzelnes Angebot, da (Stand jetzt) kein
+      verlässlicher Modell-Suchbegriff bekannt ist. Dieses Board zeigt die UI im
+      Querformat mit zusätzlicher Energiefluss-Leiste, einem
+      Live-Leistungsverlauf-Diagramm (Pinch-Zoom/Pan per Zwei-Finger-Geste) und bis zu
+      drei Ladepunkt-Karten nebeneinander statt einer einzelnen Karte; mehr dazu unter
+      <a href="#querformat">Besonderheiten des 10,1″-Boards</a>. Das WLAN läuft über
+      einen separaten ESP32-C6-Co-Prozessor, nicht über den ESP32-P4 selbst.</p>
+    <div class="note">Frisch ausgelieferte Einheiten hatten in einem Fall eine zu alte
+      Firmware auf diesem WLAN-Co-Prozessor — das Board verbindet sich dann scheinbar
+      normal (WLAN-Scan funktioniert), aber jede gesicherte Verbindung schlägt direkt
+      nach dem Verbindungsaufbau fehl. Betrifft das dein Gerät, hilft ein einmaliges,
+      separates Firmware-Update des Co-Prozessors —
+      <a href="https://github.com/seaspotter/openwb-simple-display/blob/main/tools/p4_firmware_installer/README.md" target="_blank" rel="noopener">Anleitung dazu im Quellcode</a>.
+      Technisch versierter Vorgang, über USB-C und PlatformIO, nicht über die normale
+      Browser-Installation.</div>
+    <p><small>Beide Boards: getestet und empfohlen wird ausschließlich
+      <strong>USB-C</strong> — dasselbe Kabel dient auch zum Flashen.</small></p>
     <h3>Gehäuse &amp; Halterungen</h3>
-    <p>Von der Community entworfene, kostenlose 3D-Druckdateien (nicht Teil dieses
-      Projekts, keine Gewähr für Passgenauigkeit oder Lizenzbedingungen — vor dem Druck
-      selbst prüfen):</p>
+    <p>Von der Community entworfene, kostenlose 3D-Druckdateien für das 4″-Board (nicht
+      Teil dieses Projekts, keine Gewähr für Passgenauigkeit oder Lizenzbedingungen —
+      vor dem Druck selbst prüfen). Für das 10,1″-Board ist noch nichts bekannt:</p>
     <ul>
       <li><a href="https://www.printables.com/model/1881011-guition-4-inch-screen-frame-and-stand-esp32-s3-484" target="_blank" rel="noopener">Screen Frame and Stand</a> — Rahmen mit Standfuß (Printables)</li>
       <li><a href="https://www.printables.com/model/1654839-guiton-4-480x480-esp32-s3-4848s040-smart-display-c" target="_blank" rel="noopener">Wandmontage mit Platz für einen Akku</a> (Printables)</li>
       <li><a href="https://www.printables.com/model/1440541-guition-esp32-s3-4848s040-eu-wall-mount/related" target="_blank" rel="noopener">EU-Unterputzdose-Wandhalterung</a> (60&nbsp;mm-Gerätedose, Printables)</li>
       <li><a href="https://www.printables.com/model/1772350-case-for-guition-4848s040-4-inch-esp32-lcd-module/files" target="_blank" rel="noopener">Gehäuse mit USB-C/PD-Modul-Unterstützung</a> (Printables)</li>
     </ul>
+  </section>
+
+  <section class="panel" id="querformat">
+    <h2>Besonderheiten des 10,1″-Boards</h2>
+    <p>Alles in dieser Anleitung gilt für beide Boards — dieser Abschnitt beschreibt nur,
+      was auf dem <strong>Guition JC8012P4A1C-I-W-Y</strong> (ESP32-P4, Querformat)
+      zusätzlich oder anders ist. Energiefluss-Leiste und Ladepunkt-Karten (siehe
+      <a href="#flow">Energiefluss-Diagramm</a> und
+      <a href="#ladepunktkarte">Ladepunkt-Karte</a>) zeigen inhaltlich dieselben Werte.</p>
+    <h3>Live-Leistungsverlauf-Diagramm</h3>
+    <p>Zwischen Energiefluss-Leiste und Ladepunkt-Karten zeigt ein Diagramm den Verlauf
+      der letzten rund zwei Stunden — PV, Netz, Speicher, Ladepunkte, Verbraucher,
+      Hausverbrauch sowie gestrichelt den Ladestand von Batteriespeicher und
+      Fahrzeugen (eigene Achse rechts, 0–100&nbsp;%). Ein Antippen eines Eintrags in
+      der Legende blendet die zugehörige Linie ein oder aus. Mit zwei Fingern direkt
+      auf dem Diagramm lässt sich hinein-/herauszoomen (Pinch) und der sichtbare
+      Zeitraum verschieben (Pan, nach links für weiter zurückliegende Werte).</p>
+    <p><small>Die „Live"/„Heute"-Umschaltung oberhalb des Diagramms ist vorbereitet,
+      aber die Tagesansicht ist derzeit noch deaktiviert — nur die Live-Ansicht (letzte
+      ca. zwei Stunden) ist nutzbar.</small></p>
+    <h3>Mehrere Ladepunkt-Karten nebeneinander</h3>
+    <p>Statt einer einzelnen, per Wisch wechselbaren Karte (wie beim 4″-Board) zeigt das
+      10,1″-Board bis zu drei Ladepunkt-Karten gleichzeitig nebeneinander. Bei mehr als
+      drei konfigurierten Ladepunkten lässt sich die Reihe horizontal durchwischen, um
+      die weiteren zu erreichen.</p>
   </section>
 
   <section class="panel" id="installation">

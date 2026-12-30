@@ -45,6 +45,8 @@ bool EnqueueCommand(const CommandRequest& request) {
         case CommandType::kSetChargemode: type_name = "setChargemode"; break;
         case CommandType::kSetChargecurrent: type_name = "setChargecurrent"; break;
         case CommandType::kSetChargepointLock: type_name = "setChargepointLock"; break;
+        case CommandType::kRequestDailyLog: type_name = "requestDailyLog"; break;
+        default: break;
     }
     std::printf("[sim] command: %s cp=%u\n", type_name, request.chargepoint_id);
     return true;

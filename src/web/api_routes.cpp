@@ -203,6 +203,17 @@ void HandleGetConfig(AsyncWebServerRequest* request) {
     doc["brightness_pct"] = cfg.brightness_pct;
     doc["screen_timeout_s"] = cfg.screen_timeout_s;
     doc["rotation"] = cfg.rotation;
+    // The web UI's orientation dropdown offers true portrait (90/270) too, which only
+    // makes sense on a board whose UI layout can actually go portrait — the P4 board's
+    // landscape-only layout can't, so its rotation setting only distinguishes normal vs.
+    // 180-degree-flipped (see board_p4/display_driver.cpp's InitDisplay()). This tells the
+    // page to hide the two meaningless options rather than offering settings that compile
+    // and save fine but have no visible effect.
+#ifdef ARDUINO_ESP32P4_DEV
+    doc["board_landscape_only"] = true;
+#else
+    doc["board_landscape_only"] = false;
+#endif
     doc["dark_mode"] = cfg.dark_mode;
     doc["dark_mode_schedule"] = cfg.dark_mode_schedule;
     doc["schedule_dark_start_hour"] = cfg.schedule_dark_start_hour;

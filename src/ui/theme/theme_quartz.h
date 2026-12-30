@@ -23,4 +23,12 @@ const lv_style_t* FlatButtonStyle();
 // German umlauts render as tofu unless this is applied to each part explicitly.
 void ApplyMsgboxFont(lv_obj_t* obj);
 
+// lv_msgbox's own container, and its separately-themed header/content/footer children,
+// aren't touched by ApplyQuartzTheme's styles above — left to LVGL's stock default theme,
+// whose neutral grey "card" background covers the whole box regardless of what the outer
+// container is styled to. Call once per popup, after its header/footer exist (i.e. after
+// add_title()/add_close_button()/add_footer_button(), which create them lazily) — calling
+// it right after lv_msgbox_create() misses whichever of those haven't been added yet.
+void StyleMsgbox(lv_obj_t* mbox);
+
 } // namespace theme
