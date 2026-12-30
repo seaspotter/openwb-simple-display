@@ -819,6 +819,20 @@ GrowableByteSink g_daily_log_sink;
 
 constexpr char kAllLiveValuesPrefix[] = "alllivevaluesJson";
 
+// Bit i set once chunk i+1's retained message has been seen since the last (re)connect
+// (whether it carried real samples or graphing.sh's "-" not-populated-yet placeholder) —
+// used by Loop()'s retry below to tell "the whole openWB/graph/+ burst arrived" from "some
+// of it got lost," since this board's weak RSSI occasionally drops a message mid-burst
+// (same mechanism already confirmed and fixed for vehicle names). Reset in Subscribe(),
+// which runs exactly once per successful connect.
+static_assert(state::AppState::kLiveGraphChunkCount <= 16, "g_graph_chunks_seen_mask is 16 bits");
+uint16_t g_graph_chunks_seen_mask = 0;
+// Bounded retry budget for Loop()'s graph-chunk re-subscribe below, re-armed on every
+// (re)connect in Subscribe() — each reconnect independently risks losing a chunk to this
+// board's weak RSSI, so each one gets its own fresh allowance rather than a one-time total.
+constexpr uint8_t kGraphChunkMaxRetries = 6;
+uint8_t g_graph_chunk_retries_left = kGraphChunkMaxRetries;
+
 // Splits `payload` (NOT NUL-terminated — a raw slice of PubSubClient's own receive
 // buffer) into newline-separated lines and parses each into `out`. Returns how many of
 // up to `max_count` lines parsed successfully — a malformed or partial line (the last
@@ -852,6 +866,7 @@ void HandleGraphMessage(const char* chunk_suffix, const uint8_t* payload, size_t
     int chunk_num = atoi(digits);
     if (chunk_num < 1 || chunk_num > state::AppState::kLiveGraphChunkCount) return;
     uint8_t chunk_index = static_cast<uint8_t>(chunk_num - 1);
+    g_graph_chunks_seen_mask |= static_cast<uint16_t>(1u << chunk_index);
 
     // graphing.sh publishes a literal "-" for a chunk with fewer than 10 characters of
     // real content — i.e. not populated yet, not "parses to zero samples".
@@ -1004,6 +1019,8 @@ void Subscribe() {
     // alllivevaluesJson1..16, lastlivevaluesJson) — see HandleGraphMessage for how the
     // ones this project doesn't want are filtered back out.
     g_mqtt.subscribe("openWB/graph/+");
+    g_graph_chunks_seen_mask = 0; // see Loop()'s retry — a fresh burst starts the count over
+    g_graph_chunk_retries_left = kGraphChunkMaxRetries;
     // A reconnect drops every subscription; if a day was being viewed when that happened,
     // its topic needs re-subscribing the same way the extra counters/consumers below do.
     if (g_daily_log_subscribed_topic[0] != '\0') g_mqtt.subscribe(g_daily_log_subscribed_topic);
@@ -1173,6 +1190,30 @@ void Loop() {
             snprintf(topic, sizeof(topic), "openWB/vehicle/%u/name", i);
             g_mqtt.subscribe(topic);
         }
+    }
+
+    // Same loss mechanism as the vehicle-name retry above, but for the live graph's 16
+    // openWB/graph/alllivevaluesJsonN chunks — each potentially several KB, so a weak-RSSI
+    // burst right after connect is even more likely to drop one than it is a few-byte
+    // vehicle name. A dropped chunk just stays empty forever otherwise (nothing else ever
+    // re-publishes a SPECIFIC chunk on its own — see Subscribe()'s wildcard), which is
+    // exactly what reproduced live as "graph only shows ~10 minutes after a restart"
+    // instead of the full ~2h window. Re-issuing the whole openWB/graph/+ subscribe
+    // re-delivers every chunk's retained message, whether or not already subscribed, so it
+    // re-wins the race for whichever ones got lost. Bounded (unlike the vehicle-name retry,
+    // which only ever re-asks for the few names still missing): a chunk legitimately stays
+    // the "-" placeholder on a freshly-started openWB with under ~2h of real history, and
+    // that isn't a loss to self-heal, so this gives up after a few tries rather than
+    // re-fetching all 16 chunks forever.
+    constexpr uint32_t kGraphChunkRetryIntervalMs = 30000;
+    constexpr uint16_t kAllGraphChunksSeenMask =
+        static_cast<uint16_t>((1u << state::AppState::kLiveGraphChunkCount) - 1);
+    static uint32_t last_graph_chunk_retry_ms = 0;
+    if (g_graph_chunks_seen_mask != kAllGraphChunksSeenMask && g_graph_chunk_retries_left > 0 &&
+        now_ms - last_graph_chunk_retry_ms >= kGraphChunkRetryIntervalMs) {
+        last_graph_chunk_retry_ms = now_ms;
+        --g_graph_chunk_retries_left;
+        g_mqtt.subscribe("openWB/graph/+");
     }
 #endif
     // PubSubClient::loop() reads at most one queued MQTT packet per call (confirmed in

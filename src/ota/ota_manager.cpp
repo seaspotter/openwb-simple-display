@@ -13,6 +13,7 @@
 #include <mbedtls/sha256.h>
 
 #include <Arduino.h>
+#include <freertos/semphr.h>
 
 #include "app_config_build.h"
 #include "config/config_store.h"
@@ -58,7 +59,7 @@ int CompareVersions(const char* a, const char* b) {
     return 0;
 }
 
-bool FetchManifest(const char* url, Manifest& out) {
+bool FetchManifestBlocking(const char* url, Manifest& out) {
     WiFiClientSecure client;
     ApplyCaCertBundle(client);
 
@@ -82,6 +83,43 @@ bool FetchManifest(const char* url, Manifest& out) {
     }
 
     return ParseManifestJson(doc, out);
+}
+
+struct FetchManifestTaskArgs {
+    const char* url;
+    Manifest* out;
+    bool success;
+    SemaphoreHandle_t done;
+};
+
+void FetchManifestTaskBody(void* arg) {
+    auto* args = static_cast<FetchManifestTaskArgs*>(arg);
+    args->success = FetchManifestBlocking(args->url, *args->out);
+    xSemaphoreGive(args->done);
+    vTaskDelete(nullptr);
+}
+
+// The TLS handshake (mbedTLS certificate-chain verification, RSA/ECC math) is
+// CPU-bound for long enough, under a weak WiFi link's retries, to starve core 0's own
+// watchdog-monitored idle task — reproduced live (task_wdt reset, twice in a row, right
+// after pressing "Auf Update prüfen"). Unlike InstallTaskBody (which already yields
+// between downloaded chunks — see its own comment — but stays pinned to core 0 for the
+// flash-write side), this fetch has no chunks to yield between: the handshake itself is
+// one unbroken blocking call. Moving it to core 1 sidesteps the problem entirely, since
+// this project's sdkconfig only watches core 0's idle task
+// (CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1 is not set) — the calling task just blocks on
+// a semaphore, which is a genuine FreeRTOS wait and doesn't itself risk starving anything.
+bool FetchManifest(const char* url, Manifest& out) {
+    FetchManifestTaskArgs args{url, &out, false, xSemaphoreCreateBinary()};
+    if (args.done == nullptr) return false;
+    if (xTaskCreatePinnedToCore(FetchManifestTaskBody, "ota_check", 12288, &args, 1, nullptr, 1) !=
+        pdPASS) {
+        vSemaphoreDelete(args.done);
+        return false;
+    }
+    xSemaphoreTake(args.done, portMAX_DELAY);
+    vSemaphoreDelete(args.done);
+    return args.success;
 }
 
 bool HexToBytes(const char* hex, uint8_t* out, size_t out_len) {
