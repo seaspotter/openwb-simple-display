@@ -1166,7 +1166,7 @@ void Loop() {
     if (now_ms - last_vehicle_name_retry_ms >= kVehicleNameRetryIntervalMs) {
         last_vehicle_name_retry_ms = now_ms;
         for (uint8_t i = 0; i < openwb::GraphSample::kMaxVehicles; ++i) {
-            char name[24];
+            char name[24] = "";
             state::State().GetVehicleName(i, name, sizeof(name));
             if (name[0] != '\0') continue;
             char topic[32];
