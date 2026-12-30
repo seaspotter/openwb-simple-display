@@ -667,6 +667,12 @@ bool IsLandscapeWide() {
 // more than this pages/swipes, same as the portrait layout's one-card-per-page.
 constexpr uint8_t kLandscapeCardsPerPage = 3;
 
+// Shared by CreateChargepointRow, BuildLandscapeStatusScreen and ComputeLandscapeCardWidth
+// below — a single source of truth so the three stay in sync; drifting apart would silently
+// overflow the row or leave a gap, not fail to build.
+constexpr lv_coord_t kLandscapeScreenPad = 12;
+constexpr lv_coord_t kLandscapeCardGap = 12;
+
 // Transparent flex row, full width, only as tall as the (compact, fixed-height)
 // chargepoint cards inside it need — unlike widgets::CreateGroupRow, the cards inside
 // flex-grow horizontally to share the row's width evenly.
@@ -675,7 +681,7 @@ lv_obj_t* CreateChargepointRow(lv_obj_t* parent) {
     lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(row, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(row, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_column(row, 12, LV_PART_MAIN);
+    lv_obj_set_style_pad_column(row, kLandscapeCardGap, LV_PART_MAIN);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
     lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
@@ -726,16 +732,29 @@ void CreatePowerHistoryGraphPanel(lv_obj_t* parent) {
     RefreshGraphHeader();
 }
 
+// The width kLandscapeCardsPerPage cards get sharing a row evenly — used as a *fixed*
+// card width regardless of how many cards actually exist, so 1 or 2 configured
+// chargepoints stay the same size a 3rd would make them, just centered in the row with
+// blank space either side, instead of stretching to fill it.
+// CreateChargepointRow's own pad_all(0)/pad_column accounts for the rest of the row's
+// width; kLandscapeScreenPad mirrors BuildLandscapeStatusScreen's own pad_all.
+lv_coord_t ComputeLandscapeCardWidth() {
+    lv_display_t* disp = lv_display_get_default();
+    lv_coord_t row_width = lv_display_get_horizontal_resolution(disp) - 2 * kLandscapeScreenPad;
+    return (row_width - kLandscapeCardGap * (kLandscapeCardsPerPage - 1)) / kLandscapeCardsPerPage;
+}
+
 // Landscape layout: status bar, flow panel, power-history graph, then chargepoint cards
-// in a row. Up to kLandscapeCardsPerPage cards share the row evenly; beyond that, cards
-// get a fixed width (the same size kLandscapeCardsPerPage of them would get sharing the
-// row evenly) inside a single horizontally-scrolling, scroll-snapping row, so an extra
-// card peeks in at the row's right edge instead of splitting into pages — which, for a
-// count not divisible by kLandscapeCardsPerPage, would otherwise leave a last page with
-// too few cards stretched to the full row width.
+// in a row. Up to kLandscapeCardsPerPage cards get a fixed width (ComputeLandscapeCardWidth,
+// the same size kLandscapeCardsPerPage of them would get sharing the row evenly), centered
+// in the row when there are fewer; beyond that, cards get the same fixed width inside a
+// single horizontally-scrolling, scroll-snapping row, so an extra card peeks in at the
+// row's right edge instead of splitting into pages — which, for a count not divisible by
+// kLandscapeCardsPerPage, would otherwise leave a last page with too few cards stretched
+// to the full row width.
 void BuildLandscapeStatusScreen(lv_obj_t* screen, uint8_t chargepoint_count) {
     lv_obj_set_flex_flow(screen, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_all(screen, 12, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(screen, kLandscapeScreenPad, LV_PART_MAIN);
     lv_obj_set_style_pad_row(screen, 10, LV_PART_MAIN);
 
     lv_obj_t* status_bar = widgets::CreateStatusBar(screen);
@@ -748,11 +767,16 @@ void BuildLandscapeStatusScreen(lv_obj_t* screen, uint8_t chargepoint_count) {
     const config::AppConfig& cfg = config::Store().Get();
     lv_obj_t* row = CreateChargepointRow(screen);
 
+    lv_coord_t card_width = ComputeLandscapeCardWidth();
+
     if (chargepoint_count <= kLandscapeCardsPerPage) {
         g_cards_per_page = chargepoint_count > 0 ? chargepoint_count : 1;
+        // Centers the (fixed-width) cards in the row instead of letting flex stretch them
+        // to fill it, for the common case of fewer than kLandscapeCardsPerPage configured.
+        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
         for (uint8_t i = 0; i < chargepoint_count; ++i) {
             lv_obj_t* card = CreateChargepointCard(row, config::GetChargepointId(cfg, i), /*compact=*/true);
-            lv_obj_set_flex_grow(card, 1); // shares the row's width evenly
+            lv_obj_set_width(card, card_width);
             g_chargepoint_cards.push_back(card);
         }
     } else {
@@ -765,17 +789,6 @@ void BuildLandscapeStatusScreen(lv_obj_t* screen, uint8_t chargepoint_count) {
         lv_obj_add_event_cb(row, widgets::NoteScrollBeginAsNav, LV_EVENT_SCROLL_BEGIN, nullptr);
         lv_obj_add_event_cb(row, ClampChargepointRowOverscroll, LV_EVENT_SCROLL_END, nullptr);
         g_chargepoint_scroll_row = row;
-
-        // Same width kLandscapeCardsPerPage cards get sharing the row evenly above — the
-        // row looks identical to the <=kLandscapeCardsPerPage case until it's scrolled.
-        // CreateChargepointRow's own pad_all(0)/pad_column(12) account for the rest of
-        // the row's width; kScreenPad mirrors this function's own pad_all above.
-        constexpr lv_coord_t kScreenPad = 12;
-        constexpr lv_coord_t kCardGap = 12;
-        lv_display_t* disp = lv_display_get_default();
-        lv_coord_t row_width = lv_display_get_horizontal_resolution(disp) - 2 * kScreenPad;
-        lv_coord_t card_width =
-            (row_width - kCardGap * (kLandscapeCardsPerPage - 1)) / kLandscapeCardsPerPage;
 
         for (uint8_t i = 0; i < chargepoint_count; ++i) {
             lv_obj_t* card = CreateChargepointCard(row, config::GetChargepointId(cfg, i), /*compact=*/true);
