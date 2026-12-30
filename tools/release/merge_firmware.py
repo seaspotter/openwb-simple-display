@@ -103,6 +103,17 @@ def main():
                          help="Project-relative path to this board's partitions.csv.")
     parser.add_argument("--chip-family", default="ESP32-S3",
                          help="ESP Web Tools chipFamily for this board, e.g. ESP32-P4.")
+    parser.add_argument("--bootloader-offset", default="0x0",
+                         help="This chip's ROM-defined bootloader flash offset — NOT a "
+                              "build convention, so it isn't derived from partitions.csv "
+                              "like app0/littlefs below. Most ESP32 variants (including "
+                              "ESP32-S3) use 0x0; ESP32-P4 uniquely uses 0x2000 (confirmed "
+                              "against esptool's own BOOTLOADER_FLASH_OFFSET per chip). "
+                              "Getting this wrong doesn't fail the build — it produces an "
+                              "install that reports success but leaves the device boot-"
+                              "looping (ROM reads garbage where it expects the bootloader "
+                              "image header), since nothing checks it against the actual "
+                              "chip at install time.")
     parser.add_argument("--private-key-file", type=Path, default=None,
                          help="Ed25519 private key (PEM) to sign the release with. "
                               "Required unless --allow-unsigned is passed.")
@@ -156,7 +167,9 @@ def main():
             raise SystemExit(f"expected build artifact missing: {src}")
         (firmware_dir / dest_name).write_bytes(src.read_bytes())
 
-    # Bootloader/partition-table offsets are fixed by convention; app/littlefs come
+    # The partition-table offset is fixed by convention (0x8000, CONFIG_PARTITION_TABLE_
+    # OFFSET's default — true for every board this project builds); bootloader offset is
+    # this chip's own ROM-defined value (see --bootloader-offset above); app/littlefs come
     # from this board's own partitions file.
     #
     # ESP Web Tools >=10.2 only shows the "erase before install" choice when
@@ -169,7 +182,7 @@ def main():
     build_entry = {
         "chipFamily": args.chip_family,
         "parts": [
-            {"path": f"firmware/{bootloader_name}", "offset": 0x0},
+            {"path": f"firmware/{bootloader_name}", "offset": int(args.bootloader_offset, 0)},
             {"path": f"firmware/{partitions_bin_name}", "offset": 0x8000},
             {"path": f"firmware/{app_name}", "offset": partitions["app0"][0]},
             {"path": f"firmware/{littlefs_name}", "offset": partitions["littlefs"][0]},

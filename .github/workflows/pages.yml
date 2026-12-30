@@ -101,7 +101,8 @@ jobs:
             --private-key-file "$RUNNER_TEMP/ota_signing_private.pem" \
             --board-slug guition_jc8012p4a1 \
             --partitions-file partitions_p4.csv \
-            --chip-family ESP32-P4
+            --chip-family ESP32-P4 \
+            --bootloader-offset 0x2000
 
       - uses: actions/configure-pages@v6
 
