@@ -59,11 +59,20 @@ int CompareVersions(const char* a, const char* b) {
     return 0;
 }
 
+// Bounds every blocking phase of the fetch explicitly, rather than relying on whatever
+// HTTPClient/WiFiClientSecure default to — those defaults aren't guaranteed tight enough
+// on their own (this is what makes FetchManifest's own wait below boundable at all).
+constexpr uint32_t kFetchTimeoutSeconds = 15;
+
 bool FetchManifestBlocking(const char* url, Manifest& out) {
     WiFiClientSecure client;
     ApplyCaCertBundle(client);
+    client.setHandshakeTimeout(kFetchTimeoutSeconds);
+    client.setTimeout(kFetchTimeoutSeconds);
 
     HTTPClient http;
+    http.setConnectTimeout(kFetchTimeoutSeconds * 1000);
+    http.setTimeout(kFetchTimeoutSeconds * 1000);
     if (!http.begin(client, url)) return false;
 
     int status = http.GET();
@@ -85,17 +94,37 @@ bool FetchManifestBlocking(const char* url, Manifest& out) {
     return ParseManifestJson(doc, out);
 }
 
+// Heap-allocated and refcounted rather than living on FetchManifest's own stack frame:
+// its wait below is bounded (see kFetchTimeoutSeconds), so a caller that gives up must be
+// able to walk away while the worker task is still running and still writing into this —
+// a stack frame that already returned would make that a use-after-return. Whichever side
+// (the worker finishing, or the caller timing out) drops the last reference is the one
+// that actually frees it; see Release() below. A genuine hang past the worker's own
+// client-level timeouts would leak one ~300-byte block, not corrupt anything.
 struct FetchManifestTaskArgs {
-    const char* url;
-    Manifest* out;
-    bool success;
-    SemaphoreHandle_t done;
+    char url[160];
+    Manifest out{};
+    bool success = false;
+    SemaphoreHandle_t done = nullptr;
+    portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+    int refcount = 2; // the worker task and FetchManifest's own caller
 };
+
+void ReleaseFetchManifestTaskArgs(FetchManifestTaskArgs* args) {
+    portENTER_CRITICAL(&args->mux);
+    int remaining = --args->refcount;
+    portEXIT_CRITICAL(&args->mux);
+    if (remaining == 0) {
+        vSemaphoreDelete(args->done);
+        delete args;
+    }
+}
 
 void FetchManifestTaskBody(void* arg) {
     auto* args = static_cast<FetchManifestTaskArgs*>(arg);
-    args->success = FetchManifestBlocking(args->url, *args->out);
+    args->success = FetchManifestBlocking(args->url, args->out);
     xSemaphoreGive(args->done);
+    ReleaseFetchManifestTaskArgs(args);
     vTaskDelete(nullptr);
 }
 
@@ -110,16 +139,35 @@ void FetchManifestTaskBody(void* arg) {
 // (CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1 is not set) — the calling task just blocks on
 // a semaphore, which is a genuine FreeRTOS wait and doesn't itself risk starving anything.
 bool FetchManifest(const char* url, Manifest& out) {
-    FetchManifestTaskArgs args{url, &out, false, xSemaphoreCreateBinary()};
-    if (args.done == nullptr) return false;
-    if (xTaskCreatePinnedToCore(FetchManifestTaskBody, "ota_check", 12288, &args, 1, nullptr, 1) !=
-        pdPASS) {
-        vSemaphoreDelete(args.done);
+    auto* args = new FetchManifestTaskArgs();
+    strlcpy(args->url, url, sizeof(args->url));
+    args->done = xSemaphoreCreateBinary();
+    if (args->done == nullptr) {
+        delete args;
         return false;
     }
-    xSemaphoreTake(args.done, portMAX_DELAY);
-    vSemaphoreDelete(args.done);
-    return args.success;
+
+    if (xTaskCreatePinnedToCore(FetchManifestTaskBody, "ota_check", 12288, args, 1, nullptr, 1) !=
+        pdPASS) {
+        vSemaphoreDelete(args->done);
+        delete args;
+        return false;
+    }
+
+    // Comfortably past kFetchTimeoutSeconds's own cap on every blocking phase inside the
+    // worker, so this expiring at all means something inside the TLS stack itself hung
+    // past its own timeout setting — rare, but exactly the case the heap/refcount design
+    // above exists for.
+    bool got_result = xSemaphoreTake(args->done, pdMS_TO_TICKS((kFetchTimeoutSeconds + 15) * 1000)) == pdTRUE;
+    bool success = false;
+    if (got_result) {
+        success = args->success;
+        out = args->out;
+    } else {
+        util::LogWarn(kTag, "manifest fetch task timed out");
+    }
+    ReleaseFetchManifestTaskArgs(args);
+    return success;
 }
 
 bool HexToBytes(const char* hex, uint8_t* out, size_t out_len) {

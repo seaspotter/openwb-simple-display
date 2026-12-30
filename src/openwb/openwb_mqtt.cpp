@@ -832,6 +832,11 @@ uint16_t g_graph_chunks_seen_mask = 0;
 // board's weak RSSI, so each one gets its own fresh allowance rather than a one-time total.
 constexpr uint8_t kGraphChunkMaxRetries = 6;
 uint8_t g_graph_chunk_retries_left = kGraphChunkMaxRetries;
+// Also reset in Subscribe() (alongside the two above) so the first retry is a full
+// kGraphChunkRetryIntervalMs after THIS burst, not however long it's been since some
+// earlier one — otherwise a stale timestamp could fire a retry while the fresh burst is
+// still arriving, wasting one of the budget above on a redundant second burst.
+uint32_t g_last_graph_chunk_retry_ms = 0;
 
 // Splits `payload` (NOT NUL-terminated — a raw slice of PubSubClient's own receive
 // buffer) into newline-separated lines and parses each into `out`. Returns how many of
@@ -1021,6 +1026,7 @@ void Subscribe() {
     g_mqtt.subscribe("openWB/graph/+");
     g_graph_chunks_seen_mask = 0; // see Loop()'s retry — a fresh burst starts the count over
     g_graph_chunk_retries_left = kGraphChunkMaxRetries;
+    g_last_graph_chunk_retry_ms = millis();
     // A reconnect drops every subscription; if a day was being viewed when that happened,
     // its topic needs re-subscribing the same way the extra counters/consumers below do.
     if (g_daily_log_subscribed_topic[0] != '\0') g_mqtt.subscribe(g_daily_log_subscribed_topic);
@@ -1208,10 +1214,9 @@ void Loop() {
     constexpr uint32_t kGraphChunkRetryIntervalMs = 30000;
     constexpr uint16_t kAllGraphChunksSeenMask =
         static_cast<uint16_t>((1u << state::AppState::kLiveGraphChunkCount) - 1);
-    static uint32_t last_graph_chunk_retry_ms = 0;
     if (g_graph_chunks_seen_mask != kAllGraphChunksSeenMask && g_graph_chunk_retries_left > 0 &&
-        now_ms - last_graph_chunk_retry_ms >= kGraphChunkRetryIntervalMs) {
-        last_graph_chunk_retry_ms = now_ms;
+        now_ms - g_last_graph_chunk_retry_ms >= kGraphChunkRetryIntervalMs) {
+        g_last_graph_chunk_retry_ms = now_ms;
         --g_graph_chunk_retries_left;
         g_mqtt.subscribe("openWB/graph/+");
     }
