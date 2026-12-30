@@ -64,6 +64,15 @@ async function loadConfig() {
   const needsChargepointPick = Boolean(cfg.mqtt_host) && (cfg.chargepoint_ids || []).length === 0;
   document.getElementById("chargepoint-setup-hint").hidden = !needsChargepointPick;
   document.getElementById("brightness_pct").value = cfg.brightness_pct;
+  // The P4 board's UI layout is landscape-only — 90/270 would ask for a portrait layout
+  // that doesn't exist, so they're removed rather than offered as settings that save fine
+  // but silently do nothing (see api_routes.cpp's board_landscape_only comment).
+  if (cfg.board_landscape_only) {
+    const rotationSelect = document.getElementById("rotation");
+    for (const option of Array.from(rotationSelect.options)) {
+      if (option.value === "90" || option.value === "270") option.remove();
+    }
+  }
   document.getElementById("rotation").value = String(cfg.rotation || 0);
   document.getElementById("screen_timeout_s").value = cfg.screen_timeout_s;
   document.getElementById("sleep_schedule_enabled").value = String(cfg.sleep_schedule_enabled);
