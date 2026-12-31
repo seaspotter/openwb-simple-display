@@ -110,6 +110,12 @@ void NetTask(void* /*param*/) {
     // by the AP's own TX power and the C6's antenna/receiver) — but weak uplink ACKs
     // reaching the AP could independently be contributing to the same drops, so it's
     // worth ruling out even though it won't move the RSSI number itself.
+    //
+    // Tried moving this (and setSleep below) to before Provision()'s first connection
+    // attempt, hoping to speed up that slowest/least-reliable connect too — reproduced
+    // live that doing so broke autoConnect() outright ("AutoConnect: FAILED for 5520 ms",
+    // falling back to the setup portal) instead of just speeding it up. Left here, after
+    // Provision() returns, where it's proven stable all along.
     WiFi.setTxPower(WIFI_POWER_19_5dBm);
 
     // Modem-sleep power save (the default) lets the C6 doze its radio between DTIM

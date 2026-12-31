@@ -154,11 +154,17 @@ bool FetchManifest(const char* url, Manifest& out) {
         return false;
     }
 
-    // Comfortably past kFetchTimeoutSeconds's own cap on every blocking phase inside the
-    // worker, so this expiring at all means something inside the TLS stack itself hung
-    // past its own timeout setting — rare, but exactly the case the heap/refcount design
-    // above exists for.
-    bool got_result = xSemaphoreTake(args->done, pdMS_TO_TICKS((kFetchTimeoutSeconds + 15) * 1000)) == pdTRUE;
+    // The worker's three blocking phases (TCP connect, TLS handshake, GET/response read —
+    // see FetchManifestBlocking) each get their own kFetchTimeoutSeconds cap but run
+    // sequentially, so the worker can legitimately take their full sum on a slow link, not
+    // just one kFetchTimeoutSeconds (pr_agent caught this: the wait here used to cover
+    // only one phase, so a legitimately-slow-but-still-succeeding fetch could get reported
+    // as "timed out" while the worker kept running — and a user retrying in response would
+    // start a second TLS context alongside the still-live first one). ×3 for the phases,
+    // plus a comfortable margin past that, so this expiring at all means something inside
+    // the TLS stack itself hung past its own timeout setting.
+    bool got_result =
+        xSemaphoreTake(args->done, pdMS_TO_TICKS((kFetchTimeoutSeconds * 3 + 15) * 1000)) == pdTRUE;
     bool success = false;
     if (got_result) {
         success = args->success;
