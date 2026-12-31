@@ -356,6 +356,7 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
         // disagree with each other the same way a failed NVS write risks (see the
         // kPersistFailed branch's own comment), just caused by a stale submission instead
         // of a flash error.
+        util::LogWarn(kTag, "config save rejected: revision mismatch");
         request->send(409, "application/json",
                       "{\"success\":false,\"error\":\"Einstellungen wurden zwischenzeitlich an anderer "
                       "Stelle geändert — bitte Seite neu laden und erneut speichern\"}");
@@ -529,6 +530,7 @@ void HandleResetSettings(AsyncWebServerRequest* request) {
 
 void HandleRestart(AsyncWebServerRequest* request) {
     if (!CheckAuth(request)) return;
+    util::LogInfo(kTag, "restart requested via web UI");
     // Must respond before restarting — unlike /api/wifi/reset, this keeps WiFi/MQTT
     // config as-is; it's just how config changes (e.g. chargepoint_ids) take effect
     // without a physical power-cycle.

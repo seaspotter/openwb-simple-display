@@ -463,6 +463,19 @@ async function waitForDeviceThenReload(statusElementId) {
 }
 
 async function saveAndRestart(statusElementId) {
+  // currentRevision was captured once at page load and goes stale the longer the page
+  // sits open — the device bumps its own revision counter on its own (e.g. the on-device
+  // brightness slider's debounced auto-save), with nothing telling this tab. A stale
+  // revision here makes /api/config 409 on the very first save attempt after that, with
+  // no restart ever firing; refreshing it right before building the save body closes
+  // that window instead of relying on whoever hit the race noticing and reloading by hand.
+  try {
+    const freshCfg = await (await fetch("/api/config")).json();
+    currentRevision = freshCfg.revision;
+  } catch (e) {
+    // Fall through with whatever currentRevision already had — a 409 here is no worse
+    // than not having tried, and the error path below already handles it.
+  }
   const body = readSettingsForm();
   const renamed = body.device_name && body.device_name !== currentDeviceName;
   const res = await postJson("/api/config", body);
