@@ -172,6 +172,17 @@ void NetTask(void* /*param*/) {
         // The UI task can't call openwb::mqtt::IsConnected() directly (ESP-only).
         state::State().SetMqttConnected(openwb::mqtt::IsConnected());
 
+#ifdef ARDUINO_ESP32P4_DEV
+        // Confirmed upstream ESP-Hosted bug (espressif/esp-hosted-mcu#197 and related): the
+        // SDIO transport can wedge while the socket still reports connected, with no API to
+        // detect that from here — a reboot is the only thing reporters confirm clears it.
+        constexpr uint32_t kLinkWedgeRestartMs = 90000;
+        if (openwb::mqtt::IsConnected() && openwb::mqtt::MillisSinceLastMessage() > kLinkWedgeRestartMs) {
+            util::LogError(kTag, "link wedge watchdog: no MQTT data in 90s, restarting");
+            ESP.restart();
+        }
+#endif
+
         // Confirms the boot is healthy, cancelling the bootloader's pending rollback —
         // gated on more than just "MQTT connected" (see kMinUptimeBeforeMarkValidMs's own
         // comment for why that alone isn't enough): a minimum uptime, so a crash that

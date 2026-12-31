@@ -21,6 +21,11 @@ void Loop();
 // True once connected. Writes are otherwise fire-and-forget with no per-command ack.
 bool IsConnected();
 
+// ms since any MQTT message was last actually received — see net_task.cpp's link-wedge
+// watchdog, which uses this instead of IsConnected() to catch a socket that still thinks
+// it's fine but has stopped actually delivering anything.
+uint32_t MillisSinceLastMessage();
+
 // One discovered extra counter ("Zähler") or consumer ("Verbraucher") anywhere in openWB's
 // hierarchy below the grid root — not just a direct child of it — for diagnostics only
 // (see /api/debug's home_consumption_components); mirrors openwb_mqtt.cpp's own internal

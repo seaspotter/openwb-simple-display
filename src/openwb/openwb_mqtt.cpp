@@ -75,6 +75,7 @@ WiFiClient g_plain_client;
 WiFiClientSecure g_secure_client;
 PubSubClient g_mqtt;
 char g_client_id[48] = ""; // set once in Connect(); reused by RequestDailyLog's command topic
+uint32_t g_last_message_ms = 0; // last time OnMessage actually ran; see MillisSinceLastMessage
 
 // PubSubClient::subscribe() just writes the SUBSCRIBE packet directly, with no read or
 // yield afterward — fine in isolation, but Subscribe() below fires well over a dozen of
@@ -1013,6 +1014,7 @@ void HandleDailyLogMessage(const char* date_in_topic) {
 #endif
 
 void OnMessage(char* topic, uint8_t* payload_bytes, unsigned int length) {
+    g_last_message_ms = millis();
 #ifdef ARDUINO_ESP32P4_DEV
     // g_daily_log_sink accumulates bytes for EVERY publish, not just this one topic (see
     // its own comment) — PubSubClient's stream hook has no topic awareness. Reset it on
@@ -1195,23 +1197,10 @@ bool Connect() {
     // leaves a watchdog-safe margin while giving connect()'s CONNACK read real broker
     // latency slack; raised further once the connection is up, below.
     g_mqtt.setSocketTimeout(4);
-    // Must be set before connect() — the value goes into the CONNECT packet itself,
-    // telling the broker what interval to expect and tolerate (brokers disconnect a
-    // client that misses 1.5x its own declared keepalive); setting it after connect()
-    // would only change our own ping-sending cadence without the broker ever agreeing to
-    // it, a mismatch that would just make the broker hang up on schedule instead. Default
-    // is 15s. Confirmed live on the JC8012P4A1C by polling the web server (a separate TCP
-    // connection on the same link, nothing to do with MQTT) every few seconds in
-    // parallel: on this board's WiFi, the *entire* link — not just this socket — goes
-    // completely unreachable for ~15-20s, repeating at an almost exact ~180s cadence (this
-    // isn't PINGREQ/PINGRESP packet loss — see PubSubClient's own README-OPENWB-PATCH.md
-    // for that separate, real issue). Confirmed unique to this board, not the AP or
-    // location: the 4848S040C sitting 10cm away, same access point, shows none of this.
-    // Disabling Wi-Fi 6 iTWT (CONFIG_ESP_HOSTED_ENABLE_ITWT) made no difference, so it's
-    // not that either — root cause still open. A keepalive long enough to outlast one
-    // ~20s stall at least lets the connection survive it instead of being torn down
-    // mid-stall only to reconnect once it's already over.
-    g_mqtt.setKeepAlive(60);
+    // Must be set before connect() — goes into the CONNECT packet itself. Short on
+    // purpose: this board has a periodic full-link stall it doesn't survive (see
+    // README-OPENWB-PATCH.md), so detect it fast and let Loop()'s reconnect do the work.
+    g_mqtt.setKeepAlive(15);
 
     // g_client_id (<=31 chars device_name + '-' + 8 hex chars + NUL) outlives this
     // function — RequestDailyLog's command topic reuses it, same id every reconnect.
@@ -1224,6 +1213,7 @@ bool Connect() {
 
     if (connected) {
         util::LogInfo(kTag, "connected to broker");
+        g_last_message_ms = millis(); // see MillisSinceLastMessage
         // Was tightened to 2s here, just for the post-connect subscribe burst that
         // actually crashed (see above) — on the JC8012P4A1C's ESP-Hosted WiFi (SDIO link
         // to a separate ESP32-C6, not this chip's own radio), that turned out tight
@@ -1395,6 +1385,8 @@ void Loop() {
 }
 
 bool IsConnected() { return g_mqtt.connected(); }
+
+uint32_t MillisSinceLastMessage() { return millis() - g_last_message_ms; }
 
 void SetChargemode(uint8_t chargepoint_id, ChargeMode mode) {
     Publish(chargepoint_id, "chargemode", ChargeModeToApiValue(mode));
