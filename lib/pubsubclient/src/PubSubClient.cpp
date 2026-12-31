@@ -269,6 +269,7 @@ boolean PubSubClient::connect(const char *id, const char *user, const char *pass
                 if (buffer[3] == 0) {
                     lastInActivity = millis();
                     pingOutstanding = false;
+                    missedPings = 0;
                     _state = MQTT_CONNECTED;
                     return true;
                 } else {
@@ -378,18 +379,20 @@ boolean PubSubClient::loop() {
     if (connected()) {
         unsigned long t = millis();
         if ((t - lastInActivity > this->keepAlive*1000UL) || (t - lastOutActivity > this->keepAlive*1000UL)) {
-            if (pingOutstanding) {
+            // See README-OPENWB-PATCH.md: on this board's known-lossy ESP-Hosted SDIO
+            // link, a single dropped PINGREQ/PINGRESP shouldn't kill an otherwise-healthy
+            // connection, so retry up to MQTT_MAX_MISSED_PINGS times before giving up.
+            if (pingOutstanding && ++missedPings >= MQTT_MAX_MISSED_PINGS) {
                 this->_state = MQTT_CONNECTION_TIMEOUT;
                 _client->stop();
                 return false;
-            } else {
-                this->buffer[0] = MQTTPINGREQ;
-                this->buffer[1] = 0;
-                _client->write(this->buffer,2);
-                lastOutActivity = t;
-                lastInActivity = t;
-                pingOutstanding = true;
             }
+            this->buffer[0] = MQTTPINGREQ;
+            this->buffer[1] = 0;
+            _client->write(this->buffer,2);
+            lastOutActivity = t;
+            lastInActivity = t;
+            pingOutstanding = true;
         }
         if (_client->available()) {
             uint8_t llen;
@@ -429,6 +432,7 @@ boolean PubSubClient::loop() {
                     _client->write(this->buffer,2);
                 } else if (type == MQTTPINGRESP) {
                     pingOutstanding = false;
+                    missedPings = 0;
                 }
             } else if (!connected()) {
                 // readPacket has closed the connection

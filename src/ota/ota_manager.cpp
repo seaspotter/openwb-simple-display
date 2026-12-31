@@ -13,6 +13,7 @@
 #include <mbedtls/sha256.h>
 
 #include <Arduino.h>
+#include <freertos/semphr.h>
 
 #include "app_config_build.h"
 #include "config/config_store.h"
@@ -58,11 +59,19 @@ int CompareVersions(const char* a, const char* b) {
     return 0;
 }
 
-bool FetchManifest(const char* url, Manifest& out) {
+// Bounds every blocking phase of the fetch explicitly, rather than relying on whatever
+// HTTPClient/WiFiClientSecure default to — those defaults aren't guaranteed tight enough
+// on their own (this is what makes FetchManifest's own wait below boundable at all).
+constexpr uint32_t kFetchTimeoutSeconds = 15;
+
+bool FetchManifestBlocking(const char* url, Manifest& out) {
     WiFiClientSecure client;
     ApplyCaCertBundle(client);
+    client.setHandshakeTimeout(kFetchTimeoutSeconds);
 
     HTTPClient http;
+    http.setConnectTimeout(kFetchTimeoutSeconds * 1000);
+    http.setTimeout(kFetchTimeoutSeconds * 1000);
     if (!http.begin(client, url)) return false;
 
     int status = http.GET();
@@ -84,6 +93,99 @@ bool FetchManifest(const char* url, Manifest& out) {
     return ParseManifestJson(doc, out);
 }
 
+// Heap-allocated and refcounted rather than living on FetchManifest's own stack frame:
+// its wait below is bounded (see kFetchTimeoutSeconds), so a caller that gives up must be
+// able to walk away while the worker task is still running and still writing into this —
+// a stack frame that already returned would make that a use-after-return. Whichever side
+// (the worker finishing, or the caller timing out) drops the last reference is the one
+// that actually frees it; see Release() below. A genuine hang past the worker's own
+// client-level timeouts would leak one ~300-byte block, not corrupt anything.
+struct FetchManifestTaskArgs {
+    char url[160];
+    Manifest out{};
+    bool success = false;
+    SemaphoreHandle_t done = nullptr;
+    portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+    int refcount = 2; // the worker task and FetchManifest's own caller
+};
+
+void ReleaseFetchManifestTaskArgs(FetchManifestTaskArgs* args) {
+    portENTER_CRITICAL(&args->mux);
+    int remaining = --args->refcount;
+    portEXIT_CRITICAL(&args->mux);
+    if (remaining == 0) {
+        vSemaphoreDelete(args->done);
+        delete args;
+    }
+}
+
+void FetchManifestTaskBody(void* arg) {
+    auto* args = static_cast<FetchManifestTaskArgs*>(arg);
+    args->success = FetchManifestBlocking(args->url, args->out);
+    xSemaphoreGive(args->done);
+    ReleaseFetchManifestTaskArgs(args);
+    vTaskDelete(nullptr);
+}
+
+// The TLS handshake (mbedTLS certificate-chain verification, RSA/ECC math) is
+// CPU-bound for long enough, under a weak WiFi link's retries, to starve core 0's own
+// watchdog-monitored idle task — reproduced live (task_wdt reset, twice in a row, right
+// after pressing "Auf Update prüfen"). Unlike InstallTaskBody (which already yields
+// between downloaded chunks — see its own comment — but stays pinned to core 0 for the
+// flash-write side), this fetch has no chunks to yield between: the handshake itself is
+// one unbroken blocking call. Moving it to core 1 sidesteps the problem entirely, since
+// this project's sdkconfig only watches core 0's idle task
+// (CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1 is not set) — the calling task just blocks on
+// a semaphore, which is a genuine FreeRTOS wait and doesn't itself risk starving anything.
+bool FetchManifest(const char* url, Manifest& out, void (*on_wait_tick)()) {
+    auto* args = new FetchManifestTaskArgs();
+    strlcpy(args->url, url, sizeof(args->url));
+    args->done = xSemaphoreCreateBinary();
+    if (args->done == nullptr) {
+        delete args;
+        return false;
+    }
+
+    if (xTaskCreatePinnedToCore(FetchManifestTaskBody, "ota_check", 12288, args, 1, nullptr, 1) !=
+        pdPASS) {
+        vSemaphoreDelete(args->done);
+        delete args;
+        return false;
+    }
+
+    // The worker's three blocking phases (TCP connect, TLS handshake, GET/response read —
+    // see FetchManifestBlocking) each get their own kFetchTimeoutSeconds cap but run
+    // sequentially, so the worker can legitimately take their full sum on a slow link, not
+    // just one kFetchTimeoutSeconds (pr_agent caught this: the wait here used to cover
+    // only one phase, so a legitimately-slow-but-still-succeeding fetch could get reported
+    // as "timed out" while the worker kept running — and a user retrying in response would
+    // start a second TLS context alongside the still-live first one). ×3 for the phases,
+    // plus a comfortable margin past that, so this expiring at all means something inside
+    // the TLS stack itself hung past its own timeout setting.
+    // Polled in short slices (rather than one long xSemaphoreTake) so on_wait_tick gets a
+    // chance to run throughout — net_task.cpp passes its own openwb::mqtt::Loop here, since
+    // this wait would otherwise starve MQTT's keepalive for the same minutes-long stretch.
+    uint32_t wait_start_ms = millis();
+    constexpr uint32_t kWaitBudgetMs = (kFetchTimeoutSeconds * 3 + 15) * 1000UL;
+    bool got_result = false;
+    while (millis() - wait_start_ms < kWaitBudgetMs) {
+        if (xSemaphoreTake(args->done, pdMS_TO_TICKS(100)) == pdTRUE) {
+            got_result = true;
+            break;
+        }
+        if (on_wait_tick) on_wait_tick();
+    }
+    bool success = false;
+    if (got_result) {
+        success = args->success;
+        out = args->out;
+    } else {
+        util::LogWarn(kTag, "manifest fetch task timed out");
+    }
+    ReleaseFetchManifestTaskArgs(args);
+    return success;
+}
+
 bool HexToBytes(const char* hex, uint8_t* out, size_t out_len) {
     if (strlen(hex) != out_len * 2) return false;
     for (size_t i = 0; i < out_len; ++i) {
@@ -96,7 +198,7 @@ bool HexToBytes(const char* hex, uint8_t* out, size_t out_len) {
 
 } // namespace
 
-UpdateCheckResult CheckForUpdate(bool auto_triggered) {
+UpdateCheckResult CheckForUpdate(bool auto_triggered, void (*on_wait_tick)()) {
     UpdateCheckResult result;
     strlcpy(result.current_version, FW_VERSION, sizeof(result.current_version));
 
@@ -107,7 +209,7 @@ UpdateCheckResult CheckForUpdate(bool auto_triggered) {
 
     const config::AppConfig& cfg = config::Store().Get();
     Manifest manifest;
-    if (!FetchManifest(cfg.ota_manifest_url, manifest)) {
+    if (!FetchManifest(cfg.ota_manifest_url, manifest, on_wait_tick)) {
         strlcpy(result.message, "Manifest konnte nicht abgerufen werden", sizeof(result.message));
         return result;
     }

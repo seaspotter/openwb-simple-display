@@ -229,6 +229,7 @@ void HandleGetConfig(AsyncWebServerRequest* request) {
     doc["ota_auto_install"] = cfg.ota_auto_install;
     doc["ota_manifest_url"] = cfg.ota_manifest_url;
     doc["seasonal_decorations_enabled"] = cfg.seasonal_decorations_enabled;
+    doc["graph_consumption_below_zero"] = cfg.graph_consumption_below_zero;
 
     SendJson(request, doc);
 }
@@ -316,6 +317,8 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
             c.schedule_light_start_min = body["schedule_light_start_min"];
         if (body["seasonal_decorations_enabled"].is<bool>())
             c.seasonal_decorations_enabled = body["seasonal_decorations_enabled"];
+        if (body["graph_consumption_below_zero"].is<bool>())
+            c.graph_consumption_below_zero = body["graph_consumption_below_zero"];
         if (body["sleep_schedule_enabled"].is<bool>()) c.sleep_schedule_enabled = body["sleep_schedule_enabled"];
         // Clamped (unlike the pre-existing dark-mode schedule's hour/min fields above,
         // which this project otherwise mirrors): an out-of-range value here doesn't just
@@ -356,6 +359,7 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
         // disagree with each other the same way a failed NVS write risks (see the
         // kPersistFailed branch's own comment), just caused by a stale submission instead
         // of a flash error.
+        util::LogWarn(kTag, "config save rejected: revision mismatch");
         request->send(409, "application/json",
                       "{\"success\":false,\"error\":\"Einstellungen wurden zwischenzeitlich an anderer "
                       "Stelle geändert — bitte Seite neu laden und erneut speichern\"}");
@@ -529,6 +533,7 @@ void HandleResetSettings(AsyncWebServerRequest* request) {
 
 void HandleRestart(AsyncWebServerRequest* request) {
     if (!CheckAuth(request)) return;
+    util::LogInfo(kTag, "restart requested via web UI");
     // Must respond before restarting — unlike /api/wifi/reset, this keeps WiFi/MQTT
     // config as-is; it's just how config changes (e.g. chargepoint_ids) take effect
     // without a physical power-cycle.

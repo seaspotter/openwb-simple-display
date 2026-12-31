@@ -79,6 +79,7 @@ async function loadConfig() {
   document.getElementById("sleep_start").value = toTimeInput(cfg.sleep_start_hour, cfg.sleep_start_min);
   document.getElementById("wake_start").value = toTimeInput(cfg.wake_start_hour, cfg.wake_start_min);
   document.getElementById("seasonal_decorations_enabled").value = String(cfg.seasonal_decorations_enabled);
+  document.getElementById("graph_consumption_below_zero").value = String(cfg.graph_consumption_below_zero);
   document.getElementById("dark_mode").value = String(cfg.dark_mode);
   document.getElementById("dark_mode_schedule").value = String(cfg.dark_mode_schedule);
   document.getElementById("schedule_light_start").value = toTimeInput(
@@ -404,6 +405,7 @@ function readSettingsForm() {
     ...parseTimeInput("sleep_start", "sleep_start_hour", "sleep_start_min"),
     ...parseTimeInput("wake_start", "wake_start_hour", "wake_start_min"),
     seasonal_decorations_enabled: document.getElementById("seasonal_decorations_enabled").value === "true",
+    graph_consumption_below_zero: document.getElementById("graph_consumption_below_zero").value === "true",
     dark_mode: document.getElementById("dark_mode").value === "true",
     dark_mode_schedule: parseInt(document.getElementById("dark_mode_schedule").value, 10),
     ...parseTimeInput("schedule_light_start", "schedule_light_start_hour", "schedule_light_start_min"),
@@ -463,6 +465,26 @@ async function waitForDeviceThenReload(statusElementId) {
 }
 
 async function saveAndRestart(statusElementId) {
+  // currentRevision was captured once at page load and goes stale the longer the page
+  // sits open — the device bumps its own revision counter on its own (e.g. the on-device
+  // brightness slider's debounced auto-save), with nothing telling this tab. Blindly
+  // adopting the server's latest revision here would defeat the whole point of the check
+  // (it exists so a stale form can't silently overwrite a change made elsewhere); instead,
+  // detect the drift and reload the form — same recovery a manual page reload already
+  // gave, just automatic, with a clear reason instead of a bare 409. Only acts on a
+  // well-formed response: a 401 or an error body that still parses as JSON but has no
+  // numeric revision falls through to the save attempt below, whose own check (and 409
+  // handling) is the real safety net regardless of whether this probe worked.
+  try {
+    const freshCfg = await (await fetch("/api/config")).json();
+    if (typeof freshCfg.revision === "number" && freshCfg.revision !== currentRevision) {
+      await loadConfig();
+      showToast("Einstellungen wurden zwischenzeitlich an anderer Stelle geändert — bitte prüfen und erneut speichern.");
+      return;
+    }
+  } catch (e) {
+    // Network hiccup on the freshness probe — fall through to the save itself.
+  }
   const body = readSettingsForm();
   const renamed = body.device_name && body.device_name !== currentDeviceName;
   const res = await postJson("/api/config", body);

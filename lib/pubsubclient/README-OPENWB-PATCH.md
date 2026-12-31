@@ -26,3 +26,10 @@ scheduler run something else — idle included — for that tick, instead of jus
 re-queuing the same task.
 
 Re-check against upstream before ever re-pinning to a registry release.
+
+# Local patch: tolerate a missed PINGREQ/PINGRESP
+
+`loop()` now retries the ping up to `MQTT_MAX_MISSED_PINGS` times (via a `missedPings`
+counter) instead of declaring the connection dead after a single missed one.
+
+Re-check against upstream before ever re-pinning to a registry release.

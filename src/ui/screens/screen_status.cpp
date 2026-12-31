@@ -23,6 +23,7 @@
 #include "ui/widgets/gesture_pager.h"
 #include "ui/widgets/power_history_graph.h"
 #include "ui/widgets/status_bar.h"
+#include "util/logging.h"
 
 namespace screens {
 namespace {
@@ -46,9 +47,21 @@ lv_timer_t* g_refresh_timer = nullptr;
 // produced valid data after a grace period, this shows a one-time hint pointing at the
 // web UI instead of leaving the person to guess. Both reset in ShowStatusScreen so a
 // reboot after fixing the IDs gets a fresh grace period and can hint again if still wrong.
+// This board's link periodically stalls completely for ~15-20s (see openwb_mqtt.cpp's
+// Connect() comment); 60s gives margin even if boot lands right before one of those.
+#ifdef ARDUINO_ESP32P4_DEV
+constexpr uint32_t kNoDataHintGraceMs = 60000;
+#else
 constexpr uint32_t kNoDataHintGraceMs = 10000;
+#endif
 uint32_t g_status_screen_shown_at_ms = 0;
 bool g_shown_no_data_hint = false;
+// Handle to the hint's msgbox while it's up, so RefreshTick can close it automatically
+// once data actually arrives — rather than leaving someone who's already seen it stuck
+// confirming a warning that's no longer true. Cleared by the msgbox's own LV_EVENT_DELETE
+// (see ShowNoChargepointDataHint), so this is never a dangling pointer regardless of
+// whether it closed itself or the person tapped its own close button.
+lv_obj_t* g_no_data_hint_mbox = nullptr;
 
 // nullptr when only one chargepoint is configured (no pager to jump between).
 lv_obj_t* g_pager = nullptr;
@@ -296,8 +309,33 @@ void RequestCurrentDailyLog() {
 void RefreshGraphHeader() {
     if (g_power_graph.chart == nullptr) return;
     if (g_graph_mode == GraphMode::kLive) {
+        // On the P4, the live buffer only fills in once its retained openWB/graph/+ burst
+        // has actually arrived (see HandleGraphMessage) — which, on this board's weaker,
+        // hosted-over-SDIO WiFi link, can take noticeably longer than on the S3. Showing
+        // "Lädt..." instead of a flat empty chart in that window matches how day mode
+        // already handles its own, much longer, load time (see DayGraphIsLoading).
+#ifdef ARDUINO_ESP32P4_DEV
+        openwb::GraphSample sample;
+        bool live_loading = FetchGraphSamples(&sample, 1) == 0;
+        // Timing breadcrumb — see the chargepoint one just above.
+        static bool logged_first_graph_sample = false;
+        if (!logged_first_graph_sample && !live_loading) {
+            logged_first_graph_sample = true;
+            char msg[64];
+            snprintf(msg, sizeof(msg), "first live graph sample %lums after screen shown",
+                     static_cast<unsigned long>(lv_tick_get() - g_status_screen_shown_at_ms));
+            util::LogInfo("screen_status", msg);
+        }
+#else
+        // IsLandscapeWide() is a pure resolution check (lv_display_get_horizontal/
+        // vertical_resolution), not actually tied to this #ifdef — FetchGraphSamples'
+        // S3/sim stub always returns 0, so without this branch live_loading would be
+        // permanently true (an indefinitely-stuck "Lädt...") on any non-P4 board that
+        // ever ended up landscape-wide. Currently none do, but nothing enforces that.
+        bool live_loading = false;
+#endif
         widgets::UpdatePowerHistoryGraphHeader(g_power_graph, "Live", /*show_nav=*/false,
-                                                /*show_today_button=*/false, /*is_loading=*/false);
+                                                /*show_today_button=*/false, live_loading);
         return;
     }
     char label[16];
@@ -543,6 +581,10 @@ void ShowNoChargepointDataHint() {
     }
 
     lv_obj_t* mbox = lv_msgbox_create(nullptr);
+    g_no_data_hint_mbox = mbox;
+    lv_obj_add_event_cb(mbox, [](lv_event_t* e) {
+        if (lv_event_get_target(e) == g_no_data_hint_mbox) g_no_data_hint_mbox = nullptr;
+    }, LV_EVENT_DELETE, nullptr);
     lv_obj_set_width(mbox, lv_pct(92));
     lv_obj_t* title = lv_msgbox_add_title(mbox, "Keine Ladepunkt-Daten");
     theme::ApplyMsgboxFont(title);
@@ -605,6 +647,27 @@ void RefreshTick(lv_timer_t* /*timer*/) {
         } else if (g_chargepoint_scroll_row != nullptr) {
             widgets::ScrollIntoViewSuppressingNav(g_chargepoint_cards[jump_candidate]);
         }
+    }
+
+#ifdef ARDUINO_ESP32P4_DEV
+    // Timing breadcrumb for the "how long until everything shows up" investigation — see
+    // openwb_mqtt.cpp's two and RefreshGraphHeader's own. One-shot: only the first time
+    // any chargepoint goes valid after this screen was (re)built is interesting.
+    static bool logged_first_valid_chargepoint = false;
+    if (!logged_first_valid_chargepoint && any_chargepoint_valid) {
+        logged_first_valid_chargepoint = true;
+        char msg[64];
+        snprintf(msg, sizeof(msg), "first valid chargepoint data %lums after screen shown",
+                 static_cast<unsigned long>(lv_tick_get() - g_status_screen_shown_at_ms));
+        util::LogInfo("screen_status", msg);
+    }
+#endif
+
+    // The hint only ever warns that data hasn't arrived *yet* — once it has, the warning
+    // is simply stale, not something to make someone dismiss by hand. Closing it here
+    // mirrors the close button's own effect (same LV_EVENT_DELETE clears the handle).
+    if (g_no_data_hint_mbox != nullptr && any_chargepoint_valid) {
+        lv_msgbox_close(g_no_data_hint_mbox);
     }
 
     if (!g_shown_no_data_hint && !any_chargepoint_valid && !g_chargepoint_cards.empty() &&

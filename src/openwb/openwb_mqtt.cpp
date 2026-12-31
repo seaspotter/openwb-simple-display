@@ -75,6 +75,25 @@ WiFiClient g_plain_client;
 WiFiClientSecure g_secure_client;
 PubSubClient g_mqtt;
 char g_client_id[48] = ""; // set once in Connect(); reused by RequestDailyLog's command topic
+uint32_t g_last_message_ms = 0; // last time OnMessage actually ran; see MillisSinceLastMessage
+
+// PubSubClient::subscribe() just writes the SUBSCRIBE packet directly, with no read or
+// yield afterward — fine in isolation, but Subscribe() below fires well over a dozen of
+// these back-to-back right after every connect, and on this project's weakest link (the
+// JC8012P4A1C's ESP32-C6 hosted-over-SDIO WiFi) that can queue packets faster than the
+// link actually drains them. Reproduced live: of two configured chargepoints, the SECOND
+// one in chargepoint_ids (last into the burst, since Subscribe()'s per-chargepoint loop
+// runs in order) never received any data for an entire session across multiple
+// reconnects, while the first one did — not random loss, which wouldn't so consistently
+// favor whichever topic happens to go out earliest. A short delay after every subscribe
+// call everywhere in this file goes through this instead of calling g_mqtt.subscribe()
+// directly, giving the link time to actually send each packet before the next one is
+// even built, rather than trying to queue over a dozen at once.
+bool SubscribeTopic(const char* topic) {
+    bool ok = g_mqtt.subscribe(topic);
+    delay(20);
+    return ok;
+}
 
 #ifdef ARDUINO_ESP32P4_DEV
 // "" until the first RequestDailyLog call; tracked so a later call (a different date, or
@@ -139,6 +158,14 @@ constexpr uint8_t kMaxExtraConsumers = kMaxTreeNodes;
 // connect.
 uint8_t g_root_counter_id = 0;
 bool g_root_counter_id_known = false;
+// Bounded retry budget for Loop()'s hierarchy-root-id retry (see its own comment) — same
+// lost-subscribe-packet mechanism as the chargepoint retry above, but for the one topic
+// almost everything else in this file depends on, so it gets a longer budget. Re-armed on
+// every (re)connect in Subscribe() even though g_root_counter_id_known itself never resets
+// once learned — a reconnect after it's already known never needs to retry.
+constexpr uint8_t kHierarchyRootIdMaxRetries = 10;
+uint8_t g_hierarchy_root_id_retries_left = kHierarchyRootIdMaxRetries;
+uint32_t g_last_hierarchy_root_id_retry_ms = 0;
 // The root home-consumption-flag topic currently subscribed to, so a changed root id (in
 // practice: only ever going from unknown to known once per connection) unsubscribes the
 // stale topic instead of leaking a subscription. Empty when nothing's subscribed yet.
@@ -220,9 +247,9 @@ uint8_t g_discovered_chargepoint_count = 0;
 void SubscribeExtraComponent(const char* component, const char* flag_field, uint8_t id) {
     char topic[80];
     snprintf(topic, sizeof(topic), "openWB/simpleAPI/%s/%u/get/power", component, id);
-    g_mqtt.subscribe(topic);
+    SubscribeTopic(topic);
     snprintf(topic, sizeof(topic), "openWB/simpleAPI/%s/%u/config/%s", component, id, flag_field);
-    g_mqtt.subscribe(topic);
+    SubscribeTopic(topic);
 }
 
 void SubscribeExtraCounter(uint8_t id) { SubscribeExtraComponent("counter", "is_home_consumption_counter", id); }
@@ -359,7 +386,7 @@ void PublishDiscoveredChargepoints() {
 void SubscribeChargepointName(uint8_t id) {
     char topic[64];
     snprintf(topic, sizeof(topic), "openWB/simpleAPI/chargepoint/%u/config/name", id);
-    g_mqtt.subscribe(topic);
+    SubscribeTopic(topic);
 }
 
 // Adds `id` to the discovered set, unless already known. Already-configured chargepoints
@@ -544,7 +571,7 @@ void EnsureRootCounterFlagSubscribed(uint8_t id) {
     snprintf(topic, sizeof(topic), "openWB/simpleAPI/counter/%u/config/is_home_consumption_counter", id);
     if (strcmp(topic, g_root_flag_topic) == 0) return; // already subscribed to the right one
     if (g_root_flag_topic[0] != '\0') g_mqtt.unsubscribe(g_root_flag_topic);
-    g_mqtt.subscribe(topic);
+    SubscribeTopic(topic);
     strlcpy(g_root_flag_topic, topic, sizeof(g_root_flag_topic));
 }
 
@@ -555,6 +582,13 @@ bool HandleHierarchyRootIdMessage(const char* topic, const char* payload) {
     g_root_counter_id = static_cast<uint8_t>(atoi(payload));
     g_root_counter_id_known = true;
     EnsureRootCounterFlagSubscribed(g_root_counter_id);
+#ifdef ARDUINO_ESP32P4_DEV
+    // Timing breadcrumb for the "how long until everything shows up" investigation —
+    // see DoDeferredGraphSubscribe's own breadcrumb and screen_status.cpp's two.
+    char msg[48];
+    snprintf(msg, sizeof(msg), "hierarchy root id received at %lums", static_cast<unsigned long>(millis()));
+    util::LogInfo(kTag, msg);
+#endif
     return true;
 }
 
@@ -658,6 +692,17 @@ void HandleChargepointMessage(uint8_t id, const char* suffix, const char* payloa
     }
 
     if (!ParseChargepointField(suffix, payload, status)) return; // unrecognized suffix
+    // Diagnostic breadcrumb for the subscribe-pacing fix above (see SubscribeTopic's own
+    // comment) — logs once per chargepoint per connection, right when it first recovers,
+    // so a debug-log read after a future reconnect can confirm every configured
+    // chargepoint actually went valid, not just "any" (screen_status.cpp's own log only
+    // ever needed that much for the UI, which doesn't distinguish which one first showed
+    // real data).
+    if (!status.valid) {
+        char msg[48];
+        snprintf(msg, sizeof(msg), "chargepoint %u valid at %lums", id, static_cast<unsigned long>(millis()));
+        util::LogInfo(kTag, msg);
+    }
     status.id = id;
     status.valid = true;
     status.last_update_ms = millis();
@@ -765,6 +810,15 @@ bool ParseIdAfterPrefix(const char* topic, const char* prefix, uint8_t* out_id, 
     return true;
 }
 
+// Bounded per-slot retry budget for Loop()'s chargepoint-subscribe retry (see its own
+// comment) — re-armed for every configured slot on every (re)connect in Subscribe(), same
+// reasoning as the graph-chunk budget below. Not under ARDUINO_ESP32P4_DEV — the retry
+// itself applies to every board, unlike almost everything else in this file.
+constexpr uint8_t kChargepointSubscribeMaxRetries = 6;
+uint8_t g_chargepoint_subscribe_retries_left[config::AppConfig::kMaxChargepoints] = {};
+// Also reset in Subscribe(), same reasoning as g_last_graph_chunk_retry_ms below.
+uint32_t g_last_chargepoint_subscribe_retry_ms = 0;
+
 #ifdef ARDUINO_ESP32P4_DEV
 // Captures one entire incoming MQTT publish payload into a single growable PSRAM-backed
 // buffer, bypassing PubSubClient's own receive buffer (capped at uint16_t — see
@@ -819,6 +873,32 @@ GrowableByteSink g_daily_log_sink;
 
 constexpr char kAllLiveValuesPrefix[] = "alllivevaluesJson";
 
+// Bit i set once chunk i+1's retained message has been seen since the last (re)connect
+// (whether it carried real samples or graphing.sh's "-" not-populated-yet placeholder) —
+// used by Loop()'s retry below to tell "the whole openWB/graph/+ burst arrived" from "some
+// of it got lost," since this board's weak RSSI occasionally drops a message mid-burst
+// (same mechanism already confirmed and fixed for vehicle names). Reset in
+// DoDeferredGraphSubscribe(), not Subscribe() itself — see Loop()'s retry guard below.
+static_assert(state::AppState::kLiveGraphChunkCount <= 16, "g_graph_chunks_seen_mask is 16 bits");
+uint16_t g_graph_chunks_seen_mask = 0;
+// Unbounded on purpose: every chunk's bit above gets set the moment ITS OWN retained
+// message is seen, placeholder or not, so once all 16 are in this naturally stops
+// retrying — there's no "legitimate forever-missing chunk" case left to cap against, only
+// a connection too broken to deliver any of them yet, which just means keep trying.
+// Also reset in DoDeferredGraphSubscribe() so the first retry is a full
+// kGraphChunkRetryIntervalMs after THIS burst, not however long it's been since some
+// earlier one.
+uint32_t g_last_graph_chunk_retry_ms = 0;
+uint32_t g_last_vehicle_name_retry_ms = 0; // see Loop()'s retry and DoDeferredGraphSubscribe()
+
+#ifdef ARDUINO_ESP32P4_DEV
+// See Subscribe()'s own comment and DoDeferredGraphSubscribe below — the graph/vehicle-
+// name subscriptions are deliberately asked for a few seconds after everything else.
+bool g_deferred_subscribe_pending = false;
+uint32_t g_deferred_subscribe_armed_at_ms = 0;
+constexpr uint32_t kDeferredSubscribeDelayMs = 5000;
+#endif
+
 // Splits `payload` (NOT NUL-terminated — a raw slice of PubSubClient's own receive
 // buffer) into newline-separated lines and parses each into `out`. Returns how many of
 // up to `max_count` lines parsed successfully — a malformed or partial line (the last
@@ -852,6 +932,7 @@ void HandleGraphMessage(const char* chunk_suffix, const uint8_t* payload, size_t
     int chunk_num = atoi(digits);
     if (chunk_num < 1 || chunk_num > state::AppState::kLiveGraphChunkCount) return;
     uint8_t chunk_index = static_cast<uint8_t>(chunk_num - 1);
+    g_graph_chunks_seen_mask |= static_cast<uint16_t>(1u << chunk_index);
 
     // graphing.sh publishes a literal "-" for a chunk with fewer than 10 characters of
     // real content — i.e. not populated yet, not "parses to zero samples".
@@ -935,6 +1016,7 @@ void HandleDailyLogMessage(const char* date_in_topic) {
 #endif
 
 void OnMessage(char* topic, uint8_t* payload_bytes, unsigned int length) {
+    g_last_message_ms = millis();
 #ifdef ARDUINO_ESP32P4_DEV
     // g_daily_log_sink accumulates bytes for EVERY publish, not just this one topic (see
     // its own comment) — PubSubClient's stream hook has no topic awareness. Reset it on
@@ -984,37 +1066,45 @@ void OnMessage(char* topic, uint8_t* payload_bytes, unsigned int length) {
     HandleGlobalMessage(topic, payload);
 }
 
+// Shared by Subscribe()'s initial per-chargepoint burst and Loop()'s retry for whichever
+// chargepoint didn't go valid from that burst (see Loop()'s own comment) — one place to
+// keep the three topics in sync rather than two copies that could drift apart.
+void SubscribeChargepointTopics(uint8_t id) {
+    char topic[48];
+    snprintf(topic, sizeof(topic), "openWB/simpleAPI/chargepoint/%u/#", id);
+    SubscribeTopic(topic);
+    snprintf(topic, sizeof(topic), "openWB/chargepoint/%u/set/log", id);
+    SubscribeTopic(topic);
+    snprintf(topic, sizeof(topic), "openWB/chargepoint/%u/set/charge_template", id);
+    SubscribeTopic(topic);
+}
+
 void Subscribe() {
     const config::AppConfig& cfg = config::Store().Get();
 
     // Battery has no simpleAPI total topic yet (only PV does) — switch once it lands.
-    g_mqtt.subscribe("openWB/simpleAPI/pv/total/get/power");
-    g_mqtt.subscribe("openWB/bat/get/power");
-    g_mqtt.subscribe("openWB/bat/get/soc");
-    g_mqtt.subscribe("openWB/simpleAPI/counter/get/power");
-    g_mqtt.subscribe("openWB/simpleAPI/counter/set/home_consumption");
+    SubscribeTopic("openWB/simpleAPI/pv/total/get/power");
+    SubscribeTopic("openWB/bat/get/power");
+    SubscribeTopic("openWB/bat/get/soc");
+    SubscribeTopic("openWB/simpleAPI/counter/get/power");
+    SubscribeTopic("openWB/simpleAPI/counter/set/home_consumption");
     // Readable anonymously even with user management on — see GlobalStatus's comment.
-    g_mqtt.subscribe("openWB/system/security/user_management_active");
-    g_mqtt.subscribe("openWB/general/allow_unencrypted_access");
-    g_mqtt.subscribe(kHierarchyRootIdTopic);
+    SubscribeTopic("openWB/system/security/user_management_active");
+    SubscribeTopic("openWB/general/allow_unencrypted_access");
+    SubscribeTopic(kHierarchyRootIdTopic);
 #ifdef ARDUINO_ESP32P4_DEV
-    // "+" (one topic level), not a literal "alllivevaluesJson+" — MQTT wildcards only ever
-    // match a whole level between slashes, never a partial string within one; this matches
-    // every leaf topic openWB publishes directly under openWB/graph/ (alllivevaluesJson,
-    // alllivevaluesJson1..16, lastlivevaluesJson) — see HandleGraphMessage for how the
-    // ones this project doesn't want are filtered back out.
-    g_mqtt.subscribe("openWB/graph/+");
-    // A reconnect drops every subscription; if a day was being viewed when that happened,
-    // its topic needs re-subscribing the same way the extra counters/consumers below do.
-    if (g_daily_log_subscribed_topic[0] != '\0') g_mqtt.subscribe(g_daily_log_subscribed_topic);
-    // Real names for the graph legend's vehicle SoC lines (see AppState::SetVehicleName) —
-    // one subscription per possible ev{id}-soc slot rather than discovery-based like
-    // chargepoints, since the id range is already fixed by GraphSample::kMaxVehicles.
-    for (uint8_t i = 0; i < openwb::GraphSample::kMaxVehicles; ++i) {
-        char topic[32];
-        snprintf(topic, sizeof(topic), "openWB/vehicle/%u/name", i);
-        g_mqtt.subscribe(topic);
-    }
+    // Deferred to DoDeferredGraphSubscribe, called from Loop() a few seconds from now —
+    // not subscribed here directly. These are the only subscriptions covering
+    // potentially-large retained payloads (16 graph history chunks, each up to several
+    // KB); asking for them immediately would let the broker start streaming them before
+    // hierarchy's own reply (subscribed just above) has even been read off the socket,
+    // let alone parsed into the chargepoint-specific subscribes it triggers — on this
+    // board's weaker hosted-over-SDIO link, that reproduced live as chargepoint/flow data
+    // (and the "no chargepoint data" hint) taking noticeably longer to appear than on the
+    // S3. Giving hierarchy discovery a clear few seconds before even requesting the large
+    // stuff keeps it from ever queuing up ahead of the data that actually matters first.
+    g_deferred_subscribe_pending = true;
+    g_deferred_subscribe_armed_at_ms = millis();
 #endif
     // Already known from a prior connection on this boot — a new MQTT session has no memory
     // of our old subscriptions, same reconnect handling as the extra counters/consumers
@@ -1023,7 +1113,7 @@ void Subscribe() {
     // g_root_flag_topic already holds the right string from before the disconnect). If the
     // root id isn't known yet, HandleHierarchyRootIdMessage subscribes it once the retained
     // id message above arrives.
-    if (g_root_counter_id_known) g_mqtt.subscribe(g_root_flag_topic);
+    if (g_root_counter_id_known) SubscribeTopic(g_root_flag_topic);
     // A single multi-level wildcard (instead of two single-level "+/id"/"+/type" ones) is
     // what actually lets this project see nodes nested behind a sub-distribution counter —
     // "+" only ever matches exactly one topic level, so the previous subscriptions could
@@ -1033,7 +1123,7 @@ void Subscribe() {
     // function) because a broker ACL permissive enough for the old, narrower "+/id"/"+/type"
     // filters could still reject this broader one outright — the exact same "looks healthy,
     // discovers nothing" failure mode this whole fix is trying to make diagnosable.
-    if (!g_mqtt.subscribe("openWB/simpleAPI/counter/get/hierarchy/1/children/#")) {
+    if (!SubscribeTopic("openWB/simpleAPI/counter/get/hierarchy/1/children/#")) {
         util::LogWarn(kTag, "hierarchy subscribe failed (broker ACL?) — nested counters/consumers won't be discovered");
     }
     // Already-discovered extra counters/consumers (from a prior connection) need
@@ -1043,16 +1133,49 @@ void Subscribe() {
     for (uint8_t i = 0; i < g_extra_consumer_count; ++i) SubscribeExtraConsumer(g_extra_consumers[i].id);
 
     for (uint8_t i = 0; i < cfg.chargepoint_count && i < config::AppConfig::kMaxChargepoints; ++i) {
-        uint8_t id = config::GetChargepointId(cfg, i);
-        char topic[48];
-        snprintf(topic, sizeof(topic), "openWB/simpleAPI/chargepoint/%u/#", id);
-        g_mqtt.subscribe(topic);
-        snprintf(topic, sizeof(topic), "openWB/chargepoint/%u/set/log", id);
-        g_mqtt.subscribe(topic);
-        snprintf(topic, sizeof(topic), "openWB/chargepoint/%u/set/charge_template", id);
-        g_mqtt.subscribe(topic);
+        SubscribeChargepointTopics(config::GetChargepointId(cfg, i));
+    }
+    // See Loop()'s retry — a fresh burst starts each slot's budget over.
+    for (uint8_t i = 0; i < config::AppConfig::kMaxChargepoints; ++i) {
+        g_chargepoint_subscribe_retries_left[i] = kChargepointSubscribeMaxRetries;
+    }
+    g_last_chargepoint_subscribe_retry_ms = millis();
+    if (!g_root_counter_id_known) {
+        g_hierarchy_root_id_retries_left = kHierarchyRootIdMaxRetries;
+        g_last_hierarchy_root_id_retry_ms = millis();
     }
 }
+
+#ifdef ARDUINO_ESP32P4_DEV
+// The deferred half of Subscribe() — see its own comment for why. Called once from
+// Loop(), kDeferredSubscribeDelayMs after a successful connect.
+void DoDeferredGraphSubscribe() {
+    // Timing breadcrumb — see HandleHierarchyRootIdMessage's own.
+    char msg[48];
+    snprintf(msg, sizeof(msg), "deferred graph subscribe firing at %lums", static_cast<unsigned long>(millis()));
+    util::LogInfo(kTag, msg);
+    // "+" (one topic level), not a literal "alllivevaluesJson+" — MQTT wildcards only ever
+    // match a whole level between slashes, never a partial string within one; this matches
+    // every leaf topic openWB publishes directly under openWB/graph/ (alllivevaluesJson,
+    // alllivevaluesJson1..16, lastlivevaluesJson) — see HandleGraphMessage for how the
+    // ones this project doesn't want are filtered back out.
+    SubscribeTopic("openWB/graph/+");
+    g_graph_chunks_seen_mask = 0; // see Loop()'s retry — a fresh burst starts the count over
+    g_last_graph_chunk_retry_ms = millis();
+    // A reconnect drops every subscription; if a day was being viewed when that happened,
+    // its topic needs re-subscribing the same way the extra counters/consumers above do.
+    if (g_daily_log_subscribed_topic[0] != '\0') SubscribeTopic(g_daily_log_subscribed_topic);
+    // Real names for the graph legend's vehicle SoC lines (see AppState::SetVehicleName) —
+    // one subscription per possible ev{id}-soc slot rather than discovery-based like
+    // chargepoints, since the id range is already fixed by GraphSample::kMaxVehicles.
+    for (uint8_t i = 0; i < openwb::GraphSample::kMaxVehicles; ++i) {
+        char topic[32];
+        snprintf(topic, sizeof(topic), "openWB/vehicle/%u/name", i);
+        SubscribeTopic(topic);
+    }
+    g_last_vehicle_name_retry_ms = millis(); // this burst already just asked for all of them
+}
+#endif
 
 bool Connect() {
     const config::AppConfig& cfg = config::Store().Get();
@@ -1077,22 +1200,10 @@ bool Connect() {
     // leaves a watchdog-safe margin while giving connect()'s CONNACK read real broker
     // latency slack; raised further once the connection is up, below.
     g_mqtt.setSocketTimeout(4);
-    // Must be set before connect() — the value goes into the CONNECT packet itself,
-    // telling the broker what interval to expect and tolerate (brokers disconnect a
-    // client that misses 1.5x its own declared keepalive); setting it after connect()
-    // would only change our own ping-sending cadence without the broker ever agreeing to
-    // it, a mismatch that would just make the broker hang up on schedule instead. Default
-    // is 15s. Live debug-log evidence on the JC8012P4A1C: over a ~2200s session, WiFi
-    // itself disconnected (ARDUINO_EVENT_WIFI_STA_DISCONNECTED, see net_task.cpp's
-    // "Trennungen" counter) exactly once, yet "broker connect failed"/"connected to
-    // broker" cycled dozens of times in that same window — so these reconnects aren't the
-    // radio link dropping, they're PubSubClient::connected() finding the TCP socket
-    // already closed (see its own connected(), which checks the underlying WiFiClient
-    // first, before any MQTT-level state). On this board's ESP-Hosted link (SDIO to a
-    // separate ESP32-C6, see board_p4/), net_task occasionally doesn't get scheduled in
-    // time to send the next PINGREQ within 15s, and the broker reasonably tears down what
-    // looks like a dead connection. A longer keepalive gives much more slack for that.
-    g_mqtt.setKeepAlive(60);
+    // Must be set before connect() — goes into the CONNECT packet itself. Short on
+    // purpose: this board has a periodic full-link stall it doesn't survive (see
+    // README-OPENWB-PATCH.md), so detect it fast and let Loop()'s reconnect do the work.
+    g_mqtt.setKeepAlive(15);
 
     // g_client_id (<=31 chars device_name + '-' + 8 hex chars + NUL) outlives this
     // function — RequestDailyLog's command topic reuses it, same id every reconnect.
@@ -1105,6 +1216,7 @@ bool Connect() {
 
     if (connected) {
         util::LogInfo(kTag, "connected to broker");
+        g_last_message_ms = millis(); // see MillisSinceLastMessage
         // Was tightened to 2s here, just for the post-connect subscribe burst that
         // actually crashed (see above) — on the JC8012P4A1C's ESP-Hosted WiFi (SDIO link
         // to a separate ESP32-C6, not this chip's own radio), that turned out tight
@@ -1151,7 +1263,15 @@ void Loop() {
         Connect();
         return;
     }
+    uint32_t now_ms = millis();
 #ifdef ARDUINO_ESP32P4_DEV
+    // See Subscribe()'s own comment on why this is deferred rather than immediate. Same
+    // rollover-safe unsigned-subtraction idiom as every other retry/interval check in
+    // this function.
+    if (g_deferred_subscribe_pending && millis() - g_deferred_subscribe_armed_at_ms >= kDeferredSubscribeDelayMs) {
+        g_deferred_subscribe_pending = false;
+        DoDeferredGraphSubscribe();
+    }
     // A vehicle name topic is retained, so a fresh SUBSCRIBE should always get it back —
     // but this board's own weak RSSI means a subscribe burst right after a reconnect (see
     // Subscribe()'s own vehicle-name loop) occasionally loses one, leaving that legend
@@ -1160,21 +1280,87 @@ void Loop() {
     // vehicles still have no name, every kVehicleNameRetryIntervalMs, is a cheap, safe way
     // to self-heal that without touching the underlying link instability — MQTT redelivers
     // a topic's retained message on every SUBSCRIBE, whether or not already subscribed.
+    // g_last_vehicle_name_retry_ms is also stamped by DoDeferredGraphSubscribe() itself
+    // (that burst just asked for all of them), so this doesn't immediately re-fire the
+    // moment g_deferred_subscribe_pending clears.
     constexpr uint32_t kVehicleNameRetryIntervalMs = 30000;
-    static uint32_t last_vehicle_name_retry_ms = 0;
-    uint32_t now_ms = millis();
-    if (now_ms - last_vehicle_name_retry_ms >= kVehicleNameRetryIntervalMs) {
-        last_vehicle_name_retry_ms = now_ms;
+    if (!g_deferred_subscribe_pending && now_ms - g_last_vehicle_name_retry_ms >= kVehicleNameRetryIntervalMs) {
+        g_last_vehicle_name_retry_ms = now_ms;
         for (uint8_t i = 0; i < openwb::GraphSample::kMaxVehicles; ++i) {
             char name[24] = "";
             state::State().GetVehicleName(i, name, sizeof(name));
             if (name[0] != '\0') continue;
             char topic[32];
             snprintf(topic, sizeof(topic), "openWB/vehicle/%u/name", i);
-            g_mqtt.subscribe(topic);
+            SubscribeTopic(topic);
         }
     }
+
+    // Same loss mechanism as the vehicle-name retry above, but for the live graph's 16
+    // openWB/graph/alllivevaluesJsonN chunks — each potentially several KB, so a weak-RSSI
+    // burst right after connect is even more likely to drop one than it is a few-byte
+    // vehicle name. A dropped chunk just stays empty forever otherwise (nothing else ever
+    // re-publishes a SPECIFIC chunk on its own — see Subscribe()'s wildcard), which is
+    // exactly what reproduced live as "graph only shows ~10 minutes after a restart"
+    // instead of the full ~2h window. Re-issuing the whole openWB/graph/+ subscribe
+    // re-delivers every chunk's retained message, whether or not already subscribed, so it
+    // re-wins the race for whichever ones got lost. Unbounded, unlike the per-connection
+    // retries above: HandleGraphMessage sets a chunk's bit whether it carried real samples
+    // or graphing.sh's "-" not-populated-yet placeholder, so once all 16 are in this stops
+    // on its own — there's nothing here that can legitimately stay missing forever.
+    constexpr uint32_t kGraphChunkRetryIntervalMs = 30000;
+    constexpr uint16_t kAllGraphChunksSeenMask =
+        static_cast<uint16_t>((1u << state::AppState::kLiveGraphChunkCount) - 1);
+    // g_graph_chunks_seen_mask is only actually reset inside DoDeferredGraphSubscribe, not
+    // by Subscribe() itself on a reconnect — so right after a reconnect it can still hold a
+    // stale, incomplete snapshot from the connection that just dropped. Without this guard,
+    // that stale state could satisfy every condition below on the very next Loop() tick,
+    // firing the large openWB/graph/+ burst immediately instead of waiting the 5s this
+    // whole deferral exists to enforce.
+    if (!g_deferred_subscribe_pending && g_graph_chunks_seen_mask != kAllGraphChunksSeenMask &&
+        now_ms - g_last_graph_chunk_retry_ms >= kGraphChunkRetryIntervalMs) {
+        g_last_graph_chunk_retry_ms = now_ms;
+        SubscribeTopic("openWB/graph/+");
+    }
 #endif
+    // A chargepoint's simpleAPI/#, set/log, and set/charge_template subscribes (see
+    // SubscribeChargepointTopics, called from Subscribe()'s per-chargepoint loop) are three
+    // separate SUBSCRIBE packets sent back-to-back with no read of the socket in between —
+    // PubSubClient::subscribe() can silently fail to write one if the TCP send stalls, and
+    // nothing upstream retries or even logs it. Reproduced live: with two chargepoints
+    // configured, one never went valid for the rest of the session while the other worked
+    // fine, with no reconnect or error anywhere in the log. openWB republishes a
+    // chargepoint's retained state on every fresh SUBSCRIBE, so re-asking for whichever
+    // configured chargepoint hasn't gone valid yet, every
+    // kChargepointSubscribeRetryIntervalMs, self-heals this the same way as the vehicle-name
+    // retry above. Bounded per chargepoint, like the graph-chunk retry: a misconfigured id
+    // that doesn't exist on the openWB side would otherwise retry forever. Not under
+    // ARDUINO_ESP32P4_DEV — the lost-subscribe-packet mechanism isn't specific to this
+    // board's hosted WiFi, just more likely on it.
+    constexpr uint32_t kChargepointSubscribeRetryIntervalMs = 15000;
+    if (now_ms - g_last_chargepoint_subscribe_retry_ms >= kChargepointSubscribeRetryIntervalMs) {
+        g_last_chargepoint_subscribe_retry_ms = now_ms;
+        const config::AppConfig& cfg = config::Store().Get();
+        for (uint8_t i = 0; i < cfg.chargepoint_count && i < config::AppConfig::kMaxChargepoints; ++i) {
+            if (g_chargepoint_subscribe_retries_left[i] == 0) continue;
+            if (state::State().GetChargepointStatus(i).valid) continue;
+            --g_chargepoint_subscribe_retries_left[i];
+            SubscribeChargepointTopics(config::GetChargepointId(cfg, i));
+        }
+    }
+    // Same lost-subscribe-packet mechanism, but for the one topic almost everything else in
+    // this file depends on (chargepoint/counter/consumer discovery, home-consumption
+    // totals) — reproduced live sitting unknown for minutes on a stable connection while
+    // this board's weak RSSI kept dropping it. Every openWB install has a root counter, so
+    // unlike the chargepoint retry this isn't gated on config; it just stops once learned
+    // (g_root_counter_id_known never resets once true).
+    constexpr uint32_t kHierarchyRootIdRetryIntervalMs = 15000;
+    if (!g_root_counter_id_known && g_hierarchy_root_id_retries_left > 0 &&
+        now_ms - g_last_hierarchy_root_id_retry_ms >= kHierarchyRootIdRetryIntervalMs) {
+        g_last_hierarchy_root_id_retry_ms = now_ms;
+        --g_hierarchy_root_id_retries_left;
+        SubscribeTopic(kHierarchyRootIdTopic);
+    }
     // PubSubClient::loop() reads at most one queued MQTT packet per call (confirmed in
     // its source: `if (_client->available())`, not a `while`). The net task only calls
     // Loop() once per 50ms tick, so a burst of topics changing together (e.g. several
@@ -1199,6 +1385,8 @@ void Loop() {
 }
 
 bool IsConnected() { return g_mqtt.connected(); }
+
+uint32_t MillisSinceLastMessage() { return millis() - g_last_message_ms; }
 
 void SetChargemode(uint8_t chargepoint_id, ChargeMode mode) {
     Publish(chargepoint_id, "chargemode", ChargeModeToApiValue(mode));
@@ -1308,7 +1496,7 @@ void RequestDailyLog(const char* date_yyyymmdd) {
     // we're subscribed is simply gone.
     if (strcmp(g_daily_log_subscribed_topic, topic) != 0) {
         if (g_daily_log_subscribed_topic[0] != '\0') g_mqtt.unsubscribe(g_daily_log_subscribed_topic);
-        g_mqtt.subscribe(topic);
+        SubscribeTopic(topic);
         strncpy(g_daily_log_subscribed_topic, topic, sizeof(g_daily_log_subscribed_topic) - 1);
         g_daily_log_subscribed_topic[sizeof(g_daily_log_subscribed_topic) - 1] = '\0';
     }

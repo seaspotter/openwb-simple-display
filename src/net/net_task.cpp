@@ -110,6 +110,12 @@ void NetTask(void* /*param*/) {
     // by the AP's own TX power and the C6's antenna/receiver) — but weak uplink ACKs
     // reaching the AP could independently be contributing to the same drops, so it's
     // worth ruling out even though it won't move the RSSI number itself.
+    //
+    // Tried moving this (and setSleep below) to before Provision()'s first connection
+    // attempt, hoping to speed up that slowest/least-reliable connect too — reproduced
+    // live that doing so broke autoConnect() outright ("AutoConnect: FAILED for 5520 ms",
+    // falling back to the setup portal) instead of just speeding it up. Left here, after
+    // Provision() returns, where it's proven stable all along.
     WiFi.setTxPower(WIFI_POWER_19_5dBm);
 
     // Modem-sleep power save (the default) lets the C6 doze its radio between DTIM
@@ -166,6 +172,17 @@ void NetTask(void* /*param*/) {
         // The UI task can't call openwb::mqtt::IsConnected() directly (ESP-only).
         state::State().SetMqttConnected(openwb::mqtt::IsConnected());
 
+#ifdef ARDUINO_ESP32P4_DEV
+        // Confirmed upstream ESP-Hosted bug (espressif/esp-hosted-mcu#197 and related): the
+        // SDIO transport can wedge while the socket still reports connected, with no API to
+        // detect that from here — a reboot is the only thing reporters confirm clears it.
+        constexpr uint32_t kLinkWedgeRestartMs = 90000;
+        if (openwb::mqtt::IsConnected() && openwb::mqtt::MillisSinceLastMessage() > kLinkWedgeRestartMs) {
+            util::LogError(kTag, "link wedge watchdog: no MQTT data in 90s, restarting");
+            ESP.restart();
+        }
+#endif
+
         // Confirms the boot is healthy, cancelling the bootloader's pending rollback —
         // gated on more than just "MQTT connected" (see kMinUptimeBeforeMarkValidMs's own
         // comment for why that alone isn't enough): a minimum uptime, so a crash that
@@ -181,7 +198,7 @@ void NetTask(void* /*param*/) {
 
         if (cfg.ota_auto_check && now - last_ota_check_ms >= cfg.ota_check_interval_s * 1000UL) {
             if (ota::ShouldAttemptAutomaticInstall()) {
-                ota::UpdateCheckResult check = ota::CheckForUpdate(/*auto_triggered=*/true);
+                ota::UpdateCheckResult check = ota::CheckForUpdate(/*auto_triggered=*/true, openwb::mqtt::Loop);
                 // Re-read, not the `cfg` snapshot from the top of this loop iteration: the
                 // check above is a real network round-trip (seconds), long enough for
                 // someone to have just turned auto-install off from the web UI — using the

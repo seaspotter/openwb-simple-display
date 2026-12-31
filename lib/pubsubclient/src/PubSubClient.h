@@ -36,6 +36,12 @@
 #define MQTT_SOCKET_TIMEOUT 15
 #endif
 
+// MQTT_MAX_MISSED_PINGS: consecutive missed PINGRESPs tolerated before the connection is
+// declared dead. See README-OPENWB-PATCH.md.
+#ifndef MQTT_MAX_MISSED_PINGS
+#define MQTT_MAX_MISSED_PINGS 2
+#endif
+
 // MQTT_MAX_TRANSFER_SIZE : limit how much data is passed to the network client
 //  in each write call. Needed for the Arduino Wifi Shield. Leave undefined to
 //  pass the entire MQTT packet in each write call.
@@ -96,6 +102,7 @@ private:
    unsigned long lastOutActivity;
    unsigned long lastInActivity;
    bool pingOutstanding;
+   uint8_t missedPings;
    MQTT_CALLBACK_SIGNATURE;
    uint32_t readPacket(uint8_t*);
    boolean readByte(uint8_t * result);
