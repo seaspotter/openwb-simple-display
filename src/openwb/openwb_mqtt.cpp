@@ -555,6 +555,13 @@ bool HandleHierarchyRootIdMessage(const char* topic, const char* payload) {
     g_root_counter_id = static_cast<uint8_t>(atoi(payload));
     g_root_counter_id_known = true;
     EnsureRootCounterFlagSubscribed(g_root_counter_id);
+#ifdef ARDUINO_ESP32P4_DEV
+    // Timing breadcrumb for the "how long until everything shows up" investigation —
+    // see DoDeferredGraphSubscribe's own breadcrumb and screen_status.cpp's two.
+    char msg[48];
+    snprintf(msg, sizeof(msg), "hierarchy root id received at %lums", static_cast<unsigned long>(millis()));
+    util::LogInfo(kTag, msg);
+#endif
     return true;
 }
 
@@ -838,6 +845,14 @@ uint8_t g_graph_chunk_retries_left = kGraphChunkMaxRetries;
 // still arriving, wasting one of the budget above on a redundant second burst.
 uint32_t g_last_graph_chunk_retry_ms = 0;
 
+#ifdef ARDUINO_ESP32P4_DEV
+// See Subscribe()'s own comment and DoDeferredGraphSubscribe below — the graph/vehicle-
+// name subscriptions are deliberately asked for a few seconds after everything else.
+bool g_deferred_subscribe_pending = false;
+uint32_t g_deferred_subscribe_armed_at_ms = 0;
+constexpr uint32_t kDeferredSubscribeDelayMs = 5000;
+#endif
+
 // Splits `payload` (NOT NUL-terminated — a raw slice of PubSubClient's own receive
 // buffer) into newline-separated lines and parses each into `out`. Returns how many of
 // up to `max_count` lines parsed successfully — a malformed or partial line (the last
@@ -1018,26 +1033,18 @@ void Subscribe() {
     g_mqtt.subscribe("openWB/general/allow_unencrypted_access");
     g_mqtt.subscribe(kHierarchyRootIdTopic);
 #ifdef ARDUINO_ESP32P4_DEV
-    // "+" (one topic level), not a literal "alllivevaluesJson+" — MQTT wildcards only ever
-    // match a whole level between slashes, never a partial string within one; this matches
-    // every leaf topic openWB publishes directly under openWB/graph/ (alllivevaluesJson,
-    // alllivevaluesJson1..16, lastlivevaluesJson) — see HandleGraphMessage for how the
-    // ones this project doesn't want are filtered back out.
-    g_mqtt.subscribe("openWB/graph/+");
-    g_graph_chunks_seen_mask = 0; // see Loop()'s retry — a fresh burst starts the count over
-    g_graph_chunk_retries_left = kGraphChunkMaxRetries;
-    g_last_graph_chunk_retry_ms = millis();
-    // A reconnect drops every subscription; if a day was being viewed when that happened,
-    // its topic needs re-subscribing the same way the extra counters/consumers below do.
-    if (g_daily_log_subscribed_topic[0] != '\0') g_mqtt.subscribe(g_daily_log_subscribed_topic);
-    // Real names for the graph legend's vehicle SoC lines (see AppState::SetVehicleName) —
-    // one subscription per possible ev{id}-soc slot rather than discovery-based like
-    // chargepoints, since the id range is already fixed by GraphSample::kMaxVehicles.
-    for (uint8_t i = 0; i < openwb::GraphSample::kMaxVehicles; ++i) {
-        char topic[32];
-        snprintf(topic, sizeof(topic), "openWB/vehicle/%u/name", i);
-        g_mqtt.subscribe(topic);
-    }
+    // Deferred to DoDeferredGraphSubscribe, called from Loop() a few seconds from now —
+    // not subscribed here directly. These are the only subscriptions covering
+    // potentially-large retained payloads (16 graph history chunks, each up to several
+    // KB); asking for them immediately would let the broker start streaming them before
+    // hierarchy's own reply (subscribed just above) has even been read off the socket,
+    // let alone parsed into the chargepoint-specific subscribes it triggers — on this
+    // board's weaker hosted-over-SDIO link, that reproduced live as chargepoint/flow data
+    // (and the "no chargepoint data" hint) taking noticeably longer to appear than on the
+    // S3. Giving hierarchy discovery a clear few seconds before even requesting the large
+    // stuff keeps it from ever queuing up ahead of the data that actually matters first.
+    g_deferred_subscribe_pending = true;
+    g_deferred_subscribe_armed_at_ms = millis();
 #endif
     // Already known from a prior connection on this boot — a new MQTT session has no memory
     // of our old subscriptions, same reconnect handling as the extra counters/consumers
@@ -1076,6 +1083,37 @@ void Subscribe() {
         g_mqtt.subscribe(topic);
     }
 }
+
+#ifdef ARDUINO_ESP32P4_DEV
+// The deferred half of Subscribe() — see its own comment for why. Called once from
+// Loop(), kDeferredSubscribeDelayMs after a successful connect.
+void DoDeferredGraphSubscribe() {
+    // Timing breadcrumb — see HandleHierarchyRootIdMessage's own.
+    char msg[48];
+    snprintf(msg, sizeof(msg), "deferred graph subscribe firing at %lums", static_cast<unsigned long>(millis()));
+    util::LogInfo(kTag, msg);
+    // "+" (one topic level), not a literal "alllivevaluesJson+" — MQTT wildcards only ever
+    // match a whole level between slashes, never a partial string within one; this matches
+    // every leaf topic openWB publishes directly under openWB/graph/ (alllivevaluesJson,
+    // alllivevaluesJson1..16, lastlivevaluesJson) — see HandleGraphMessage for how the
+    // ones this project doesn't want are filtered back out.
+    g_mqtt.subscribe("openWB/graph/+");
+    g_graph_chunks_seen_mask = 0; // see Loop()'s retry — a fresh burst starts the count over
+    g_graph_chunk_retries_left = kGraphChunkMaxRetries;
+    g_last_graph_chunk_retry_ms = millis();
+    // A reconnect drops every subscription; if a day was being viewed when that happened,
+    // its topic needs re-subscribing the same way the extra counters/consumers above do.
+    if (g_daily_log_subscribed_topic[0] != '\0') g_mqtt.subscribe(g_daily_log_subscribed_topic);
+    // Real names for the graph legend's vehicle SoC lines (see AppState::SetVehicleName) —
+    // one subscription per possible ev{id}-soc slot rather than discovery-based like
+    // chargepoints, since the id range is already fixed by GraphSample::kMaxVehicles.
+    for (uint8_t i = 0; i < openwb::GraphSample::kMaxVehicles; ++i) {
+        char topic[32];
+        snprintf(topic, sizeof(topic), "openWB/vehicle/%u/name", i);
+        g_mqtt.subscribe(topic);
+    }
+}
+#endif
 
 bool Connect() {
     const config::AppConfig& cfg = config::Store().Get();
@@ -1175,6 +1213,13 @@ void Loop() {
         return;
     }
 #ifdef ARDUINO_ESP32P4_DEV
+    // See Subscribe()'s own comment on why this is deferred rather than immediate. Same
+    // rollover-safe unsigned-subtraction idiom as every other retry/interval check in
+    // this function.
+    if (g_deferred_subscribe_pending && millis() - g_deferred_subscribe_armed_at_ms >= kDeferredSubscribeDelayMs) {
+        g_deferred_subscribe_pending = false;
+        DoDeferredGraphSubscribe();
+    }
     // A vehicle name topic is retained, so a fresh SUBSCRIBE should always get it back —
     // but this board's own weak RSSI means a subscribe burst right after a reconnect (see
     // Subscribe()'s own vehicle-name loop) occasionally loses one, leaving that legend

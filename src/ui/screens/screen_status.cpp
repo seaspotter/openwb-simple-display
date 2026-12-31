@@ -23,6 +23,7 @@
 #include "ui/widgets/gesture_pager.h"
 #include "ui/widgets/power_history_graph.h"
 #include "ui/widgets/status_bar.h"
+#include "util/logging.h"
 
 namespace screens {
 namespace {
@@ -46,7 +47,16 @@ lv_timer_t* g_refresh_timer = nullptr;
 // produced valid data after a grace period, this shows a one-time hint pointing at the
 // web UI instead of leaving the person to guess. Both reset in ShowStatusScreen so a
 // reboot after fixing the IDs gets a fresh grace period and can hint again if still wrong.
+// The P4's hosted-over-SDIO WiFi link (weaker RSSI, slower connect/subscribe-ack
+// round-trips than the S3's onboard radio — see this board's own well-documented
+// reconnect instability) routinely takes longer than 10s to get a configured
+// chargepoint's first valid reading after a (re)connect, which made this hint fire on
+// essentially every P4 restart even though data was genuinely just still on its way.
+#ifdef ARDUINO_ESP32P4_DEV
+constexpr uint32_t kNoDataHintGraceMs = 30000;
+#else
 constexpr uint32_t kNoDataHintGraceMs = 10000;
+#endif
 uint32_t g_status_screen_shown_at_ms = 0;
 bool g_shown_no_data_hint = false;
 
@@ -296,8 +306,26 @@ void RequestCurrentDailyLog() {
 void RefreshGraphHeader() {
     if (g_power_graph.chart == nullptr) return;
     if (g_graph_mode == GraphMode::kLive) {
+        // On the P4, the live buffer only fills in once its retained openWB/graph/+ burst
+        // has actually arrived (see HandleGraphMessage) — which, on this board's weaker,
+        // hosted-over-SDIO WiFi link, can take noticeably longer than on the S3. Showing
+        // "Lädt..." instead of a flat empty chart in that window matches how day mode
+        // already handles its own, much longer, load time (see DayGraphIsLoading).
+        openwb::GraphSample sample;
+        bool live_loading = FetchGraphSamples(&sample, 1) == 0;
+#ifdef ARDUINO_ESP32P4_DEV
+        // Timing breadcrumb — see the chargepoint one just above.
+        static bool logged_first_graph_sample = false;
+        if (!logged_first_graph_sample && !live_loading) {
+            logged_first_graph_sample = true;
+            char msg[64];
+            snprintf(msg, sizeof(msg), "first live graph sample %lums after screen shown",
+                     static_cast<unsigned long>(lv_tick_get() - g_status_screen_shown_at_ms));
+            util::LogInfo("screen_status", msg);
+        }
+#endif
         widgets::UpdatePowerHistoryGraphHeader(g_power_graph, "Live", /*show_nav=*/false,
-                                                /*show_today_button=*/false, /*is_loading=*/false);
+                                                /*show_today_button=*/false, live_loading);
         return;
     }
     char label[16];
@@ -606,6 +634,20 @@ void RefreshTick(lv_timer_t* /*timer*/) {
             widgets::ScrollIntoViewSuppressingNav(g_chargepoint_cards[jump_candidate]);
         }
     }
+
+#ifdef ARDUINO_ESP32P4_DEV
+    // Timing breadcrumb for the "how long until everything shows up" investigation — see
+    // openwb_mqtt.cpp's two and RefreshGraphHeader's own. One-shot: only the first time
+    // any chargepoint goes valid after this screen was (re)built is interesting.
+    static bool logged_first_valid_chargepoint = false;
+    if (!logged_first_valid_chargepoint && any_chargepoint_valid) {
+        logged_first_valid_chargepoint = true;
+        char msg[64];
+        snprintf(msg, sizeof(msg), "first valid chargepoint data %lums after screen shown",
+                 static_cast<unsigned long>(lv_tick_get() - g_status_screen_shown_at_ms));
+        util::LogInfo("screen_status", msg);
+    }
+#endif
 
     if (!g_shown_no_data_hint && !any_chargepoint_valid && !g_chargepoint_cards.empty() &&
         state::State().IsMqttConnected() &&
