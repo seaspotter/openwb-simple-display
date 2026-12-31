@@ -76,6 +76,24 @@ WiFiClientSecure g_secure_client;
 PubSubClient g_mqtt;
 char g_client_id[48] = ""; // set once in Connect(); reused by RequestDailyLog's command topic
 
+// PubSubClient::subscribe() just writes the SUBSCRIBE packet directly, with no read or
+// yield afterward — fine in isolation, but Subscribe() below fires well over a dozen of
+// these back-to-back right after every connect, and on this project's weakest link (the
+// JC8012P4A1C's ESP32-C6 hosted-over-SDIO WiFi) that can queue packets faster than the
+// link actually drains them. Reproduced live: of two configured chargepoints, the SECOND
+// one in chargepoint_ids (last into the burst, since Subscribe()'s per-chargepoint loop
+// runs in order) never received any data for an entire session across multiple
+// reconnects, while the first one did — not random loss, which wouldn't so consistently
+// favor whichever topic happens to go out earliest. A short delay after every subscribe
+// call everywhere in this file goes through this instead of calling g_mqtt.subscribe()
+// directly, giving the link time to actually send each packet before the next one is
+// even built, rather than trying to queue over a dozen at once.
+bool SubscribeTopic(const char* topic) {
+    bool ok = g_mqtt.subscribe(topic);
+    delay(20);
+    return ok;
+}
+
 #ifdef ARDUINO_ESP32P4_DEV
 // "" until the first RequestDailyLog call; tracked so a later call (a different date, or
 // the same date again after a reconnect) can unsubscribe the old topic first — openWB
@@ -228,9 +246,9 @@ uint8_t g_discovered_chargepoint_count = 0;
 void SubscribeExtraComponent(const char* component, const char* flag_field, uint8_t id) {
     char topic[80];
     snprintf(topic, sizeof(topic), "openWB/simpleAPI/%s/%u/get/power", component, id);
-    g_mqtt.subscribe(topic);
+    SubscribeTopic(topic);
     snprintf(topic, sizeof(topic), "openWB/simpleAPI/%s/%u/config/%s", component, id, flag_field);
-    g_mqtt.subscribe(topic);
+    SubscribeTopic(topic);
 }
 
 void SubscribeExtraCounter(uint8_t id) { SubscribeExtraComponent("counter", "is_home_consumption_counter", id); }
@@ -367,7 +385,7 @@ void PublishDiscoveredChargepoints() {
 void SubscribeChargepointName(uint8_t id) {
     char topic[64];
     snprintf(topic, sizeof(topic), "openWB/simpleAPI/chargepoint/%u/config/name", id);
-    g_mqtt.subscribe(topic);
+    SubscribeTopic(topic);
 }
 
 // Adds `id` to the discovered set, unless already known. Already-configured chargepoints
@@ -552,7 +570,7 @@ void EnsureRootCounterFlagSubscribed(uint8_t id) {
     snprintf(topic, sizeof(topic), "openWB/simpleAPI/counter/%u/config/is_home_consumption_counter", id);
     if (strcmp(topic, g_root_flag_topic) == 0) return; // already subscribed to the right one
     if (g_root_flag_topic[0] != '\0') g_mqtt.unsubscribe(g_root_flag_topic);
-    g_mqtt.subscribe(topic);
+    SubscribeTopic(topic);
     strlcpy(g_root_flag_topic, topic, sizeof(g_root_flag_topic));
 }
 
@@ -673,6 +691,17 @@ void HandleChargepointMessage(uint8_t id, const char* suffix, const char* payloa
     }
 
     if (!ParseChargepointField(suffix, payload, status)) return; // unrecognized suffix
+    // Diagnostic breadcrumb for the subscribe-pacing fix above (see SubscribeTopic's own
+    // comment) — logs once per chargepoint per connection, right when it first recovers,
+    // so a debug-log read after a future reconnect can confirm every configured
+    // chargepoint actually went valid, not just "any" (screen_status.cpp's own log only
+    // ever needed that much for the UI, which doesn't distinguish which one first showed
+    // real data).
+    if (!status.valid) {
+        char msg[48];
+        snprintf(msg, sizeof(msg), "chargepoint %u valid at %lums", id, static_cast<unsigned long>(millis()));
+        util::LogInfo(kTag, msg);
+    }
     status.id = id;
     status.valid = true;
     status.last_update_ms = millis();
@@ -1042,26 +1071,26 @@ void OnMessage(char* topic, uint8_t* payload_bytes, unsigned int length) {
 void SubscribeChargepointTopics(uint8_t id) {
     char topic[48];
     snprintf(topic, sizeof(topic), "openWB/simpleAPI/chargepoint/%u/#", id);
-    g_mqtt.subscribe(topic);
+    SubscribeTopic(topic);
     snprintf(topic, sizeof(topic), "openWB/chargepoint/%u/set/log", id);
-    g_mqtt.subscribe(topic);
+    SubscribeTopic(topic);
     snprintf(topic, sizeof(topic), "openWB/chargepoint/%u/set/charge_template", id);
-    g_mqtt.subscribe(topic);
+    SubscribeTopic(topic);
 }
 
 void Subscribe() {
     const config::AppConfig& cfg = config::Store().Get();
 
     // Battery has no simpleAPI total topic yet (only PV does) — switch once it lands.
-    g_mqtt.subscribe("openWB/simpleAPI/pv/total/get/power");
-    g_mqtt.subscribe("openWB/bat/get/power");
-    g_mqtt.subscribe("openWB/bat/get/soc");
-    g_mqtt.subscribe("openWB/simpleAPI/counter/get/power");
-    g_mqtt.subscribe("openWB/simpleAPI/counter/set/home_consumption");
+    SubscribeTopic("openWB/simpleAPI/pv/total/get/power");
+    SubscribeTopic("openWB/bat/get/power");
+    SubscribeTopic("openWB/bat/get/soc");
+    SubscribeTopic("openWB/simpleAPI/counter/get/power");
+    SubscribeTopic("openWB/simpleAPI/counter/set/home_consumption");
     // Readable anonymously even with user management on — see GlobalStatus's comment.
-    g_mqtt.subscribe("openWB/system/security/user_management_active");
-    g_mqtt.subscribe("openWB/general/allow_unencrypted_access");
-    g_mqtt.subscribe(kHierarchyRootIdTopic);
+    SubscribeTopic("openWB/system/security/user_management_active");
+    SubscribeTopic("openWB/general/allow_unencrypted_access");
+    SubscribeTopic(kHierarchyRootIdTopic);
 #ifdef ARDUINO_ESP32P4_DEV
     // Deferred to DoDeferredGraphSubscribe, called from Loop() a few seconds from now —
     // not subscribed here directly. These are the only subscriptions covering
@@ -1083,7 +1112,7 @@ void Subscribe() {
     // g_root_flag_topic already holds the right string from before the disconnect). If the
     // root id isn't known yet, HandleHierarchyRootIdMessage subscribes it once the retained
     // id message above arrives.
-    if (g_root_counter_id_known) g_mqtt.subscribe(g_root_flag_topic);
+    if (g_root_counter_id_known) SubscribeTopic(g_root_flag_topic);
     // A single multi-level wildcard (instead of two single-level "+/id"/"+/type" ones) is
     // what actually lets this project see nodes nested behind a sub-distribution counter —
     // "+" only ever matches exactly one topic level, so the previous subscriptions could
@@ -1093,7 +1122,7 @@ void Subscribe() {
     // function) because a broker ACL permissive enough for the old, narrower "+/id"/"+/type"
     // filters could still reject this broader one outright — the exact same "looks healthy,
     // discovers nothing" failure mode this whole fix is trying to make diagnosable.
-    if (!g_mqtt.subscribe("openWB/simpleAPI/counter/get/hierarchy/1/children/#")) {
+    if (!SubscribeTopic("openWB/simpleAPI/counter/get/hierarchy/1/children/#")) {
         util::LogWarn(kTag, "hierarchy subscribe failed (broker ACL?) — nested counters/consumers won't be discovered");
     }
     // Already-discovered extra counters/consumers (from a prior connection) need
@@ -1130,20 +1159,20 @@ void DoDeferredGraphSubscribe() {
     // every leaf topic openWB publishes directly under openWB/graph/ (alllivevaluesJson,
     // alllivevaluesJson1..16, lastlivevaluesJson) — see HandleGraphMessage for how the
     // ones this project doesn't want are filtered back out.
-    g_mqtt.subscribe("openWB/graph/+");
+    SubscribeTopic("openWB/graph/+");
     g_graph_chunks_seen_mask = 0; // see Loop()'s retry — a fresh burst starts the count over
     g_graph_chunk_retries_left = kGraphChunkMaxRetries;
     g_last_graph_chunk_retry_ms = millis();
     // A reconnect drops every subscription; if a day was being viewed when that happened,
     // its topic needs re-subscribing the same way the extra counters/consumers above do.
-    if (g_daily_log_subscribed_topic[0] != '\0') g_mqtt.subscribe(g_daily_log_subscribed_topic);
+    if (g_daily_log_subscribed_topic[0] != '\0') SubscribeTopic(g_daily_log_subscribed_topic);
     // Real names for the graph legend's vehicle SoC lines (see AppState::SetVehicleName) —
     // one subscription per possible ev{id}-soc slot rather than discovery-based like
     // chargepoints, since the id range is already fixed by GraphSample::kMaxVehicles.
     for (uint8_t i = 0; i < openwb::GraphSample::kMaxVehicles; ++i) {
         char topic[32];
         snprintf(topic, sizeof(topic), "openWB/vehicle/%u/name", i);
-        g_mqtt.subscribe(topic);
+        SubscribeTopic(topic);
     }
 }
 #endif
@@ -1277,7 +1306,7 @@ void Loop() {
             if (name[0] != '\0') continue;
             char topic[32];
             snprintf(topic, sizeof(topic), "openWB/vehicle/%u/name", i);
-            g_mqtt.subscribe(topic);
+            SubscribeTopic(topic);
         }
     }
 
@@ -1309,7 +1338,7 @@ void Loop() {
         now_ms - g_last_graph_chunk_retry_ms >= kGraphChunkRetryIntervalMs) {
         g_last_graph_chunk_retry_ms = now_ms;
         --g_graph_chunk_retries_left;
-        g_mqtt.subscribe("openWB/graph/+");
+        SubscribeTopic("openWB/graph/+");
     }
 #endif
     // A chargepoint's simpleAPI/#, set/log, and set/charge_template subscribes (see
@@ -1348,7 +1377,7 @@ void Loop() {
         now_ms - g_last_hierarchy_root_id_retry_ms >= kHierarchyRootIdRetryIntervalMs) {
         g_last_hierarchy_root_id_retry_ms = now_ms;
         --g_hierarchy_root_id_retries_left;
-        g_mqtt.subscribe(kHierarchyRootIdTopic);
+        SubscribeTopic(kHierarchyRootIdTopic);
     }
     // PubSubClient::loop() reads at most one queued MQTT packet per call (confirmed in
     // its source: `if (_client->available())`, not a `while`). The net task only calls
@@ -1483,7 +1512,7 @@ void RequestDailyLog(const char* date_yyyymmdd) {
     // we're subscribed is simply gone.
     if (strcmp(g_daily_log_subscribed_topic, topic) != 0) {
         if (g_daily_log_subscribed_topic[0] != '\0') g_mqtt.unsubscribe(g_daily_log_subscribed_topic);
-        g_mqtt.subscribe(topic);
+        SubscribeTopic(topic);
         strncpy(g_daily_log_subscribed_topic, topic, sizeof(g_daily_log_subscribed_topic) - 1);
         g_daily_log_subscribed_topic[sizeof(g_daily_log_subscribed_topic) - 1] = '\0';
     }
