@@ -41,6 +41,9 @@ bool g_update_available = false;
 bool g_install_in_progress = false;
 char g_install_failure_reason[64] = "";
 
+bool g_check_in_progress = false;
+UpdateCheckResult g_last_check_result;
+
 void ApplyCaCertBundle(WiFiClientSecure& client) {
     client.setCACertBundle(x509_crt_imported_bundle_bin_start,
                             x509_crt_imported_bundle_bin_end - x509_crt_imported_bundle_bin_start);
@@ -186,6 +189,15 @@ bool FetchManifest(const char* url, Manifest& out, void (*on_wait_tick)()) {
     return success;
 }
 
+// Runs CheckForUpdate() itself on its own task — see StartUpdateCheck(). Unlike
+// FetchManifestTaskBody's args, there's no caller waiting on this one to time out and
+// walk away, so g_last_check_result/g_check_in_progress can just be plain globals.
+void UpdateCheckTaskBody(void* /*param*/) {
+    g_last_check_result = CheckForUpdate(/*auto_triggered=*/false);
+    g_check_in_progress = false;
+    vTaskDelete(nullptr);
+}
+
 bool HexToBytes(const char* hex, uint8_t* out, size_t out_len) {
     if (strlen(hex) != out_len * 2) return false;
     for (size_t i = 0; i < out_len; ++i) {
@@ -223,6 +235,21 @@ UpdateCheckResult CheckForUpdate(bool auto_triggered, void (*on_wait_tick)()) {
     g_update_available = result.update_available;
     return result;
 }
+
+void StartUpdateCheck() {
+    if (g_check_in_progress) return;
+    g_check_in_progress = true;
+    if (xTaskCreatePinnedToCore(UpdateCheckTaskBody, "ota_check_req", 12288, nullptr, 1, nullptr, 1) !=
+        pdPASS) {
+        g_check_in_progress = false;
+        strlcpy(g_last_check_result.message, "Prüf-Task konnte nicht gestartet werden",
+                sizeof(g_last_check_result.message));
+    }
+}
+
+bool IsUpdateCheckInProgress() { return g_check_in_progress; }
+
+UpdateCheckResult GetLastCheckResult() { return g_last_check_result; }
 
 // Downloads one artifact (app binary or filesystem image), verifies its sha256 and
 // Ed25519 signature against the actual downloaded bytes, and flashes it via `command`/

@@ -528,23 +528,50 @@ async function saveAndRestart(statusElementId) {
 
 let lastCheckHadUpdate = false;
 
+// The device hands the actual manifest fetch off to its own task and responds to
+// /api/ota/check immediately (see ota_manager.cpp's StartUpdateCheck) — running that
+// fetch inline on this request used to block the web server's own request-handling
+// task for up to a minute, which on the 10.1" board's known-lossy link was long enough
+// to trip that task's own watchdog and reboot the device before the check ever
+// finished. Poll /api/ota/check/progress instead, same pattern as the install poll below.
+let checkPollTimer = null;
+
+function stopCheckPoll() {
+  if (checkPollTimer !== null) {
+    clearInterval(checkPollTimer);
+    checkPollTimer = null;
+  }
+}
+
 async function checkForUpdate() {
-  const res = await fetch("/api/ota/check", { method: "POST" });
-  const result = await res.json();
   const el = document.getElementById("ota-status");
-  if (!result.success) {
-    el.textContent = `Prüfung fehlgeschlagen: ${result.message}`;
-    return;
-  }
-  lastCheckHadUpdate = result.update_available;
-  if (!result.update_available) {
-    el.textContent = "Aktuell — kein Update verfügbar.";
-    return;
-  }
-  el.textContent = `Update verfügbar: ${result.latest_version}`;
-  if (confirm(`Update verfügbar: ${result.latest_version}. Jetzt installieren?`)) {
-    installUpdate();
-  }
+  el.textContent = "Prüfe…";
+  await fetch("/api/ota/check", { method: "POST" });
+  stopCheckPoll();
+  checkPollTimer = setInterval(async () => {
+    try {
+      const res = await fetchWithTimeout("/api/ota/check/progress");
+      const progress = await res.json();
+      if (progress.in_progress) return;
+      stopCheckPoll();
+      if (!progress.success) {
+        el.textContent = `Prüfung fehlgeschlagen: ${progress.message}`;
+        return;
+      }
+      lastCheckHadUpdate = progress.update_available;
+      if (!progress.update_available) {
+        el.textContent = "Aktuell — kein Update verfügbar.";
+        return;
+      }
+      el.textContent = `Update verfügbar: ${progress.latest_version}`;
+      if (confirm(`Update verfügbar: ${progress.latest_version}. Jetzt installieren?`)) {
+        installUpdate();
+      }
+    } catch {
+      el.textContent = "Prüfung fehlgeschlagen: Gerät nicht erreichbar.";
+      stopCheckPoll();
+    }
+  }, 1000);
 }
 
 // The device hands the actual download+flash off to its own task and responds to
