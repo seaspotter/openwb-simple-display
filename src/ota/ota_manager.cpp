@@ -68,7 +68,6 @@ bool FetchManifestBlocking(const char* url, Manifest& out) {
     WiFiClientSecure client;
     ApplyCaCertBundle(client);
     client.setHandshakeTimeout(kFetchTimeoutSeconds);
-    client.setTimeout(kFetchTimeoutSeconds);
 
     HTTPClient http;
     http.setConnectTimeout(kFetchTimeoutSeconds * 1000);
@@ -138,7 +137,7 @@ void FetchManifestTaskBody(void* arg) {
 // this project's sdkconfig only watches core 0's idle task
 // (CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1 is not set) — the calling task just blocks on
 // a semaphore, which is a genuine FreeRTOS wait and doesn't itself risk starving anything.
-bool FetchManifest(const char* url, Manifest& out) {
+bool FetchManifest(const char* url, Manifest& out, void (*on_wait_tick)()) {
     auto* args = new FetchManifestTaskArgs();
     strlcpy(args->url, url, sizeof(args->url));
     args->done = xSemaphoreCreateBinary();
@@ -163,8 +162,19 @@ bool FetchManifest(const char* url, Manifest& out) {
     // start a second TLS context alongside the still-live first one). ×3 for the phases,
     // plus a comfortable margin past that, so this expiring at all means something inside
     // the TLS stack itself hung past its own timeout setting.
-    bool got_result =
-        xSemaphoreTake(args->done, pdMS_TO_TICKS((kFetchTimeoutSeconds * 3 + 15) * 1000)) == pdTRUE;
+    // Polled in short slices (rather than one long xSemaphoreTake) so on_wait_tick gets a
+    // chance to run throughout — net_task.cpp passes its own openwb::mqtt::Loop here, since
+    // this wait would otherwise starve MQTT's keepalive for the same minutes-long stretch.
+    uint32_t wait_start_ms = millis();
+    constexpr uint32_t kWaitBudgetMs = (kFetchTimeoutSeconds * 3 + 15) * 1000UL;
+    bool got_result = false;
+    while (millis() - wait_start_ms < kWaitBudgetMs) {
+        if (xSemaphoreTake(args->done, pdMS_TO_TICKS(100)) == pdTRUE) {
+            got_result = true;
+            break;
+        }
+        if (on_wait_tick) on_wait_tick();
+    }
     bool success = false;
     if (got_result) {
         success = args->success;
@@ -188,7 +198,7 @@ bool HexToBytes(const char* hex, uint8_t* out, size_t out_len) {
 
 } // namespace
 
-UpdateCheckResult CheckForUpdate(bool auto_triggered) {
+UpdateCheckResult CheckForUpdate(bool auto_triggered, void (*on_wait_tick)()) {
     UpdateCheckResult result;
     strlcpy(result.current_version, FW_VERSION, sizeof(result.current_version));
 
@@ -199,7 +209,7 @@ UpdateCheckResult CheckForUpdate(bool auto_triggered) {
 
     const config::AppConfig& cfg = config::Store().Get();
     Manifest manifest;
-    if (!FetchManifest(cfg.ota_manifest_url, manifest)) {
+    if (!FetchManifest(cfg.ota_manifest_url, manifest, on_wait_tick)) {
         strlcpy(result.message, "Manifest konnte nicht abgerufen werden", sizeof(result.message));
         return result;
     }

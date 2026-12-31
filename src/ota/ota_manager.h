@@ -13,8 +13,11 @@ struct UpdateCheckResult {
 };
 
 // If auto_triggered is true and ShouldAttemptAutomaticInstall() is false, skips the
-// fetch entirely.
-UpdateCheckResult CheckForUpdate(bool auto_triggered);
+// fetch entirely. on_wait_tick, if given, is called periodically (from the CALLING
+// task) while waiting on the fetch — only safe to pass something that touches
+// single-task-owned state belonging to that same caller (e.g. net_task.cpp passing
+// openwb::mqtt::Loop, since net_task is MQTT's sole owner); leave null otherwise.
+UpdateCheckResult CheckForUpdate(bool auto_triggered, void (*on_wait_tick)() = nullptr);
 
 // Result of the most recent CheckForUpdate() call, or false if none has run yet.
 bool IsUpdateAvailable();

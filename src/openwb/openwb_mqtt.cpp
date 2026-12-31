@@ -877,17 +877,19 @@ constexpr char kAllLiveValuesPrefix[] = "alllivevaluesJson";
 // (whether it carried real samples or graphing.sh's "-" not-populated-yet placeholder) —
 // used by Loop()'s retry below to tell "the whole openWB/graph/+ burst arrived" from "some
 // of it got lost," since this board's weak RSSI occasionally drops a message mid-burst
-// (same mechanism already confirmed and fixed for vehicle names). Reset in Subscribe(),
-// which runs exactly once per successful connect.
+// (same mechanism already confirmed and fixed for vehicle names). Reset in
+// DoDeferredGraphSubscribe(), not Subscribe() itself — see Loop()'s retry guard below.
 static_assert(state::AppState::kLiveGraphChunkCount <= 16, "g_graph_chunks_seen_mask is 16 bits");
 uint16_t g_graph_chunks_seen_mask = 0;
 // Unbounded on purpose: every chunk's bit above gets set the moment ITS OWN retained
 // message is seen, placeholder or not, so once all 16 are in this naturally stops
 // retrying — there's no "legitimate forever-missing chunk" case left to cap against, only
 // a connection too broken to deliver any of them yet, which just means keep trying.
-// Also reset in Subscribe() so the first retry is a full kGraphChunkRetryIntervalMs after
-// THIS burst, not however long it's been since some earlier one.
+// Also reset in DoDeferredGraphSubscribe() so the first retry is a full
+// kGraphChunkRetryIntervalMs after THIS burst, not however long it's been since some
+// earlier one.
 uint32_t g_last_graph_chunk_retry_ms = 0;
+uint32_t g_last_vehicle_name_retry_ms = 0; // see Loop()'s retry and DoDeferredGraphSubscribe()
 
 #ifdef ARDUINO_ESP32P4_DEV
 // See Subscribe()'s own comment and DoDeferredGraphSubscribe below — the graph/vehicle-
@@ -1171,6 +1173,7 @@ void DoDeferredGraphSubscribe() {
         snprintf(topic, sizeof(topic), "openWB/vehicle/%u/name", i);
         SubscribeTopic(topic);
     }
+    g_last_vehicle_name_retry_ms = millis(); // this burst already just asked for all of them
 }
 #endif
 
@@ -1277,15 +1280,12 @@ void Loop() {
     // vehicles still have no name, every kVehicleNameRetryIntervalMs, is a cheap, safe way
     // to self-heal that without touching the underlying link instability — MQTT redelivers
     // a topic's retained message on every SUBSCRIBE, whether or not already subscribed.
-    // Same reconnect race as the graph-chunk retry's own guard below: this timestamp is a
-    // function-static, never reset on reconnect, so without checking
-    // g_deferred_subscribe_pending a reconnect once uptime exceeds kVehicleNameRetryIntervalMs
-    // could fire this on the very first Loop() tick after connect — defeating the 5s
-    // deferral Subscribe() just armed for these exact topics.
+    // g_last_vehicle_name_retry_ms is also stamped by DoDeferredGraphSubscribe() itself
+    // (that burst just asked for all of them), so this doesn't immediately re-fire the
+    // moment g_deferred_subscribe_pending clears.
     constexpr uint32_t kVehicleNameRetryIntervalMs = 30000;
-    static uint32_t last_vehicle_name_retry_ms = 0;
-    if (!g_deferred_subscribe_pending && now_ms - last_vehicle_name_retry_ms >= kVehicleNameRetryIntervalMs) {
-        last_vehicle_name_retry_ms = now_ms;
+    if (!g_deferred_subscribe_pending && now_ms - g_last_vehicle_name_retry_ms >= kVehicleNameRetryIntervalMs) {
+        g_last_vehicle_name_retry_ms = now_ms;
         for (uint8_t i = 0; i < openwb::GraphSample::kMaxVehicles; ++i) {
             char name[24] = "";
             state::State().GetVehicleName(i, name, sizeof(name));

@@ -73,7 +73,7 @@ namespace ota {
 
 bool IsUpdateAvailable() { return false; }
 
-UpdateCheckResult CheckForUpdate(bool /*auto_triggered*/) {
+UpdateCheckResult CheckForUpdate(bool /*auto_triggered*/, void (*/*on_wait_tick*/)()) {
     UpdateCheckResult result;
     result.success = true;
     snprintf(result.current_version, sizeof(result.current_version), "0.0.0-sim");
