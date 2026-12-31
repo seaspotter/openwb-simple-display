@@ -26,3 +26,21 @@ scheduler run something else — idle included — for that tick, instead of jus
 re-queuing the same task.
 
 Re-check against upstream before ever re-pinning to a registry release.
+
+# Local patch: tolerate a single missed PINGREQ/PINGRESP
+
+`loop()`'s keepalive check declared the connection dead (`MQTT_CONNECTION_TIMEOUT`) the
+moment one PINGREQ went unanswered for a full `keepAlive` interval. On the JC8012P4A1C's
+ESP-Hosted link (SDIO to a separate ESP32-C6, see `src/board_p4/`), individual packets are
+already known to occasionally get silently dropped in transit — this project already works
+around the same mechanism for lost SUBSCRIBE packets, vehicle-name topics, and graph chunks
+(see `src/openwb/openwb_mqtt.cpp`'s retry loops) — but the keepalive ping/pong had no such
+tolerance: a single dropped PINGREQ or PINGRESP, with no other cause, reproduced live as a
+full MQTT reconnect roughly every 2-3 minutes even with a healthy, strong-RSSI WiFi link (see
+that same file's `Connect()` comment).
+
+Patch: a `missedPings` counter (reset on every successful CONNACK and on every real
+PINGRESP) lets `loop()` retry the ping up to `MQTT_MAX_MISSED_PINGS` (default 2) times before
+giving up, instead of giving up after the first miss.
+
+Re-check against upstream before ever re-pinning to a registry release.

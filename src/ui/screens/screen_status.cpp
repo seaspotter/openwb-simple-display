@@ -47,13 +47,10 @@ lv_timer_t* g_refresh_timer = nullptr;
 // produced valid data after a grace period, this shows a one-time hint pointing at the
 // web UI instead of leaving the person to guess. Both reset in ShowStatusScreen so a
 // reboot after fixing the IDs gets a fresh grace period and can hint again if still wrong.
-// The P4's hosted-over-SDIO WiFi link (weaker RSSI, slower connect/subscribe-ack
-// round-trips than the S3's onboard radio — see this board's own well-documented
-// reconnect instability) routinely takes longer than 10s to get a configured
-// chargepoint's first valid reading after a (re)connect, which made this hint fire on
-// essentially every P4 restart even though data was genuinely just still on its way.
+// This board's link periodically stalls completely for ~15-20s (see openwb_mqtt.cpp's
+// Connect() comment); 60s gives margin even if boot lands right before one of those.
 #ifdef ARDUINO_ESP32P4_DEV
-constexpr uint32_t kNoDataHintGraceMs = 30000;
+constexpr uint32_t kNoDataHintGraceMs = 60000;
 #else
 constexpr uint32_t kNoDataHintGraceMs = 10000;
 #endif

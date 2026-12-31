@@ -880,15 +880,12 @@ constexpr char kAllLiveValuesPrefix[] = "alllivevaluesJson";
 // which runs exactly once per successful connect.
 static_assert(state::AppState::kLiveGraphChunkCount <= 16, "g_graph_chunks_seen_mask is 16 bits");
 uint16_t g_graph_chunks_seen_mask = 0;
-// Bounded retry budget for Loop()'s graph-chunk re-subscribe below, re-armed on every
-// (re)connect in Subscribe() — each reconnect independently risks losing a chunk to this
-// board's weak RSSI, so each one gets its own fresh allowance rather than a one-time total.
-constexpr uint8_t kGraphChunkMaxRetries = 6;
-uint8_t g_graph_chunk_retries_left = kGraphChunkMaxRetries;
-// Also reset in Subscribe() (alongside the two above) so the first retry is a full
-// kGraphChunkRetryIntervalMs after THIS burst, not however long it's been since some
-// earlier one — otherwise a stale timestamp could fire a retry while the fresh burst is
-// still arriving, wasting one of the budget above on a redundant second burst.
+// Unbounded on purpose: every chunk's bit above gets set the moment ITS OWN retained
+// message is seen, placeholder or not, so once all 16 are in this naturally stops
+// retrying — there's no "legitimate forever-missing chunk" case left to cap against, only
+// a connection too broken to deliver any of them yet, which just means keep trying.
+// Also reset in Subscribe() so the first retry is a full kGraphChunkRetryIntervalMs after
+// THIS burst, not however long it's been since some earlier one.
 uint32_t g_last_graph_chunk_retry_ms = 0;
 
 #ifdef ARDUINO_ESP32P4_DEV
@@ -1134,8 +1131,7 @@ void Subscribe() {
     for (uint8_t i = 0; i < cfg.chargepoint_count && i < config::AppConfig::kMaxChargepoints; ++i) {
         SubscribeChargepointTopics(config::GetChargepointId(cfg, i));
     }
-    // See Loop()'s retry — a fresh burst starts each slot's budget over, same reasoning as
-    // g_graph_chunk_retries_left above.
+    // See Loop()'s retry — a fresh burst starts each slot's budget over.
     for (uint8_t i = 0; i < config::AppConfig::kMaxChargepoints; ++i) {
         g_chargepoint_subscribe_retries_left[i] = kChargepointSubscribeMaxRetries;
     }
@@ -1161,7 +1157,6 @@ void DoDeferredGraphSubscribe() {
     // ones this project doesn't want are filtered back out.
     SubscribeTopic("openWB/graph/+");
     g_graph_chunks_seen_mask = 0; // see Loop()'s retry — a fresh burst starts the count over
-    g_graph_chunk_retries_left = kGraphChunkMaxRetries;
     g_last_graph_chunk_retry_ms = millis();
     // A reconnect drops every subscription; if a day was being viewed when that happened,
     // its topic needs re-subscribing the same way the extra counters/consumers above do.
@@ -1205,16 +1200,17 @@ bool Connect() {
     // client that misses 1.5x its own declared keepalive); setting it after connect()
     // would only change our own ping-sending cadence without the broker ever agreeing to
     // it, a mismatch that would just make the broker hang up on schedule instead. Default
-    // is 15s. Live debug-log evidence on the JC8012P4A1C: over a ~2200s session, WiFi
-    // itself disconnected (ARDUINO_EVENT_WIFI_STA_DISCONNECTED, see net_task.cpp's
-    // "Trennungen" counter) exactly once, yet "broker connect failed"/"connected to
-    // broker" cycled dozens of times in that same window — so these reconnects aren't the
-    // radio link dropping, they're PubSubClient::connected() finding the TCP socket
-    // already closed (see its own connected(), which checks the underlying WiFiClient
-    // first, before any MQTT-level state). On this board's ESP-Hosted link (SDIO to a
-    // separate ESP32-C6, see board_p4/), net_task occasionally doesn't get scheduled in
-    // time to send the next PINGREQ within 15s, and the broker reasonably tears down what
-    // looks like a dead connection. A longer keepalive gives much more slack for that.
+    // is 15s. Confirmed live on the JC8012P4A1C by polling the web server (a separate TCP
+    // connection on the same link, nothing to do with MQTT) every few seconds in
+    // parallel: on this board's WiFi, the *entire* link — not just this socket — goes
+    // completely unreachable for ~15-20s, repeating at an almost exact ~180s cadence (this
+    // isn't PINGREQ/PINGRESP packet loss — see PubSubClient's own README-OPENWB-PATCH.md
+    // for that separate, real issue). Confirmed unique to this board, not the AP or
+    // location: the 4848S040C sitting 10cm away, same access point, shows none of this.
+    // Disabling Wi-Fi 6 iTWT (CONFIG_ESP_HOSTED_ENABLE_ITWT) made no difference, so it's
+    // not that either — root cause still open. A keepalive long enough to outlast one
+    // ~20s stall at least lets the connection survive it instead of being torn down
+    // mid-stall only to reconnect once it's already over.
     g_mqtt.setKeepAlive(60);
 
     // g_client_id (<=31 chars device_name + '-' + 8 hex chars + NUL) outlives this
@@ -1318,26 +1314,22 @@ void Loop() {
     // exactly what reproduced live as "graph only shows ~10 minutes after a restart"
     // instead of the full ~2h window. Re-issuing the whole openWB/graph/+ subscribe
     // re-delivers every chunk's retained message, whether or not already subscribed, so it
-    // re-wins the race for whichever ones got lost. Bounded (unlike the vehicle-name retry,
-    // which only ever re-asks for the few names still missing): a chunk legitimately stays
-    // the "-" placeholder on a freshly-started openWB with under ~2h of real history, and
-    // that isn't a loss to self-heal, so this gives up after a few tries rather than
-    // re-fetching all 16 chunks forever.
+    // re-wins the race for whichever ones got lost. Unbounded, unlike the per-connection
+    // retries above: HandleGraphMessage sets a chunk's bit whether it carried real samples
+    // or graphing.sh's "-" not-populated-yet placeholder, so once all 16 are in this stops
+    // on its own — there's nothing here that can legitimately stay missing forever.
     constexpr uint32_t kGraphChunkRetryIntervalMs = 30000;
     constexpr uint16_t kAllGraphChunksSeenMask =
         static_cast<uint16_t>((1u << state::AppState::kLiveGraphChunkCount) - 1);
-    // The mask/budget/timestamp above are only actually reset inside
-    // DoDeferredGraphSubscribe, not by Subscribe() itself on a reconnect — so right after a
-    // reconnect they can still hold a stale, incomplete snapshot from the connection that
-    // just dropped. Without this guard, that stale state could satisfy every condition below
-    // on the very next Loop() tick, firing the large openWB/graph/+ burst immediately
-    // instead of waiting the 5s this whole deferral exists to enforce, and spending one of
-    // the 6 retries for nothing.
+    // g_graph_chunks_seen_mask is only actually reset inside DoDeferredGraphSubscribe, not
+    // by Subscribe() itself on a reconnect — so right after a reconnect it can still hold a
+    // stale, incomplete snapshot from the connection that just dropped. Without this guard,
+    // that stale state could satisfy every condition below on the very next Loop() tick,
+    // firing the large openWB/graph/+ burst immediately instead of waiting the 5s this
+    // whole deferral exists to enforce.
     if (!g_deferred_subscribe_pending && g_graph_chunks_seen_mask != kAllGraphChunksSeenMask &&
-        g_graph_chunk_retries_left > 0 &&
         now_ms - g_last_graph_chunk_retry_ms >= kGraphChunkRetryIntervalMs) {
         g_last_graph_chunk_retry_ms = now_ms;
-        --g_graph_chunk_retries_left;
         SubscribeTopic("openWB/graph/+");
     }
 #endif
