@@ -92,6 +92,14 @@ constexpr uint8_t kMaxExtraConsumers = kMaxTreeNodes;
 // connect.
 uint8_t g_root_counter_id = 0;
 bool g_root_counter_id_known = false;
+// Bounded retry budget for Loop()'s hierarchy-root-id retry (see its own comment) — same
+// lost-subscribe-packet mechanism as the chargepoint retry above, but for the one topic
+// almost everything else in this file depends on, so it gets a longer budget. Re-armed on
+// every (re)connect in Subscribe() even though g_root_counter_id_known itself never resets
+// once learned — a reconnect after it's already known never needs to retry.
+constexpr uint8_t kHierarchyRootIdMaxRetries = 10;
+uint8_t g_hierarchy_root_id_retries_left = kHierarchyRootIdMaxRetries;
+uint32_t g_last_hierarchy_root_id_retry_ms = 0;
 // The root home-consumption-flag topic currently subscribed to, so a changed root id (in
 // practice: only ever going from unknown to known once per connection) unsubscribes the
 // stale topic instead of leaking a subscription. Empty when nothing's subscribed yet.
@@ -718,6 +726,14 @@ bool ParseIdAfterPrefix(const char* topic, const char* prefix, uint8_t* out_id, 
     return true;
 }
 
+// Bounded per-slot retry budget for Loop()'s chargepoint-subscribe retry (see its own
+// comment) — re-armed for every configured slot on every (re)connect in Subscribe().
+constexpr uint8_t kChargepointSubscribeMaxRetries = 6;
+uint8_t g_chargepoint_subscribe_retries_left[config::AppConfig::kMaxChargepoints] = {};
+// Also reset in Subscribe(), so the first retry is a full kChargepointSubscribeRetryIntervalMs
+// after THIS connect, not however long it's been since some earlier one.
+uint32_t g_last_chargepoint_subscribe_retry_ms = 0;
+
 void OnMessage(char* topic, uint8_t* payload_bytes, unsigned int length) {
     char payload[kMqttBufferSize];
     size_t copy_len = length < sizeof(payload) - 1 ? length : sizeof(payload) - 1;
@@ -736,6 +752,19 @@ void OnMessage(char* topic, uint8_t* payload_bytes, unsigned int length) {
         return;
     }
     HandleGlobalMessage(topic, payload);
+}
+
+// Shared by Subscribe()'s initial per-chargepoint burst and Loop()'s retry for whichever
+// chargepoint didn't go valid from that burst (see Loop()'s own comment) — one place to
+// keep the three topics in sync rather than two copies that could drift apart.
+void SubscribeChargepointTopics(uint8_t id) {
+    char topic[48];
+    snprintf(topic, sizeof(topic), "openWB/simpleAPI/chargepoint/%u/#", id);
+    g_mqtt.subscribe(topic);
+    snprintf(topic, sizeof(topic), "openWB/chargepoint/%u/set/log", id);
+    g_mqtt.subscribe(topic);
+    snprintf(topic, sizeof(topic), "openWB/chargepoint/%u/set/charge_template", id);
+    g_mqtt.subscribe(topic);
 }
 
 void Subscribe() {
@@ -778,14 +807,17 @@ void Subscribe() {
     for (uint8_t i = 0; i < g_extra_consumer_count; ++i) SubscribeExtraConsumer(g_extra_consumers[i].id);
 
     for (uint8_t i = 0; i < cfg.chargepoint_count && i < config::AppConfig::kMaxChargepoints; ++i) {
-        uint8_t id = config::GetChargepointId(cfg, i);
-        char topic[48];
-        snprintf(topic, sizeof(topic), "openWB/simpleAPI/chargepoint/%u/#", id);
-        g_mqtt.subscribe(topic);
-        snprintf(topic, sizeof(topic), "openWB/chargepoint/%u/set/log", id);
-        g_mqtt.subscribe(topic);
-        snprintf(topic, sizeof(topic), "openWB/chargepoint/%u/set/charge_template", id);
-        g_mqtt.subscribe(topic);
+        SubscribeChargepointTopics(config::GetChargepointId(cfg, i));
+    }
+    // See Loop()'s retry — a fresh burst starts each slot's budget over, same reasoning as
+    // g_graph_chunk_retries_left above.
+    for (uint8_t i = 0; i < config::AppConfig::kMaxChargepoints; ++i) {
+        g_chargepoint_subscribe_retries_left[i] = kChargepointSubscribeMaxRetries;
+    }
+    g_last_chargepoint_subscribe_retry_ms = millis();
+    if (!g_root_counter_id_known) {
+        g_hierarchy_root_id_retries_left = kHierarchyRootIdMaxRetries;
+        g_last_hierarchy_root_id_retry_ms = millis();
     }
 }
 
@@ -851,6 +883,45 @@ void Loop() {
         last_attempt_ms = now;
         Connect();
         return;
+    }
+    uint32_t now_ms = millis();
+    // A chargepoint's simpleAPI/#, set/log, and set/charge_template subscribes (see
+    // SubscribeChargepointTopics, called from Subscribe()'s per-chargepoint loop) are three
+    // separate SUBSCRIBE packets sent back-to-back with no read of the socket in between —
+    // PubSubClient::subscribe() can silently fail to write one if the TCP send stalls, and
+    // nothing upstream retries or even logs it. Reproduced live: with two chargepoints
+    // configured, one never went valid for the rest of the session while the other worked
+    // fine, with no reconnect or error anywhere in the log. openWB republishes a
+    // chargepoint's retained state on every fresh SUBSCRIBE, so re-asking for whichever
+    // configured chargepoint hasn't gone valid yet, every
+    // kChargepointSubscribeRetryIntervalMs, self-heals this the same way as the vehicle-name
+    // retry above. Bounded per chargepoint, like the graph-chunk retry: a misconfigured id
+    // that doesn't exist on the openWB side would otherwise retry forever. Not under
+    // ARDUINO_ESP32P4_DEV — the lost-subscribe-packet mechanism isn't specific to this
+    // board's hosted WiFi, just more likely on it.
+    constexpr uint32_t kChargepointSubscribeRetryIntervalMs = 15000;
+    if (now_ms - g_last_chargepoint_subscribe_retry_ms >= kChargepointSubscribeRetryIntervalMs) {
+        g_last_chargepoint_subscribe_retry_ms = now_ms;
+        const config::AppConfig& cfg = config::Store().Get();
+        for (uint8_t i = 0; i < cfg.chargepoint_count && i < config::AppConfig::kMaxChargepoints; ++i) {
+            if (g_chargepoint_subscribe_retries_left[i] == 0) continue;
+            if (state::State().GetChargepointStatus(i).valid) continue;
+            --g_chargepoint_subscribe_retries_left[i];
+            SubscribeChargepointTopics(config::GetChargepointId(cfg, i));
+        }
+    }
+    // Same lost-subscribe-packet mechanism, but for the one topic almost everything else in
+    // this file depends on (chargepoint/counter/consumer discovery, home-consumption
+    // totals) — reproduced live sitting unknown for minutes on a stable connection while
+    // this board's weak RSSI kept dropping it. Every openWB install has a root counter, so
+    // unlike the chargepoint retry this isn't gated on config; it just stops once learned
+    // (g_root_counter_id_known never resets once true).
+    constexpr uint32_t kHierarchyRootIdRetryIntervalMs = 15000;
+    if (!g_root_counter_id_known && g_hierarchy_root_id_retries_left > 0 &&
+        now_ms - g_last_hierarchy_root_id_retry_ms >= kHierarchyRootIdRetryIntervalMs) {
+        g_last_hierarchy_root_id_retry_ms = now_ms;
+        --g_hierarchy_root_id_retries_left;
+        g_mqtt.subscribe(kHierarchyRootIdTopic);
     }
     // PubSubClient::loop() reads at most one queued MQTT packet per call (confirmed in
     // its source: `if (_client->available())`, not a `while`). The net task only calls
