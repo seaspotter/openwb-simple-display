@@ -535,20 +535,37 @@ let lastCheckHadUpdate = false;
 // to trip that task's own watchdog and reboot the device before the check ever
 // finished. Poll /api/ota/check/progress instead, same pattern as the install poll below.
 let checkPollTimer = null;
+// Guards against a slow poll (fetchWithTimeout can itself take longer than the 1s
+// interval on this board's lossy link) overlapping the next tick — without this, two
+// in-flight polls could both land on the same finished result and each independently
+// call confirm()/installUpdate(), risking a double install start.
+let checkPollBusy = false;
 
 function stopCheckPoll() {
   if (checkPollTimer !== null) {
     clearInterval(checkPollTimer);
     checkPollTimer = null;
   }
+  checkPollBusy = false;
 }
 
 async function checkForUpdate() {
   const el = document.getElementById("ota-status");
   el.textContent = "Prüfe…";
-  await fetch("/api/ota/check", { method: "POST" });
+  try {
+    const res = await fetch("/api/ota/check", { method: "POST" });
+    if (!res.ok) {
+      el.textContent = "Prüfung konnte nicht gestartet werden.";
+      return;
+    }
+  } catch {
+    el.textContent = "Prüfung fehlgeschlagen: Gerät nicht erreichbar.";
+    return;
+  }
   stopCheckPoll();
   checkPollTimer = setInterval(async () => {
+    if (checkPollBusy) return;
+    checkPollBusy = true;
     try {
       const res = await fetchWithTimeout("/api/ota/check/progress");
       const progress = await res.json();
@@ -570,6 +587,8 @@ async function checkForUpdate() {
     } catch {
       el.textContent = "Prüfung fehlgeschlagen: Gerät nicht erreichbar.";
       stopCheckPoll();
+    } finally {
+      checkPollBusy = false;
     }
   }, 1000);
 }

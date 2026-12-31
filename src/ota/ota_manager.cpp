@@ -41,6 +41,7 @@ bool g_update_available = false;
 bool g_install_in_progress = false;
 char g_install_failure_reason[64] = "";
 
+portMUX_TYPE g_check_mux = portMUX_INITIALIZER_UNLOCKED;
 bool g_check_in_progress = false;
 UpdateCheckResult g_last_check_result;
 
@@ -189,12 +190,16 @@ bool FetchManifest(const char* url, Manifest& out, void (*on_wait_tick)()) {
     return success;
 }
 
-// Runs CheckForUpdate() itself on its own task — see StartUpdateCheck(). Unlike
-// FetchManifestTaskBody's args, there's no caller waiting on this one to time out and
-// walk away, so g_last_check_result/g_check_in_progress can just be plain globals.
+// Runs CheckForUpdate() itself on its own task — see StartUpdateCheck(). g_check_mux
+// guards g_last_check_result/g_check_in_progress: this task, the caller claiming the
+// flag, and a poller reading the result all run on different tasks (possibly different
+// cores), so a plain bool/struct read-modify-write could race.
 void UpdateCheckTaskBody(void* /*param*/) {
-    g_last_check_result = CheckForUpdate(/*auto_triggered=*/false);
+    UpdateCheckResult result = CheckForUpdate(/*auto_triggered=*/false);
+    portENTER_CRITICAL(&g_check_mux);
+    g_last_check_result = result;
     g_check_in_progress = false;
+    portEXIT_CRITICAL(&g_check_mux);
     vTaskDelete(nullptr);
 }
 
@@ -237,19 +242,42 @@ UpdateCheckResult CheckForUpdate(bool auto_triggered, void (*on_wait_tick)()) {
 }
 
 void StartUpdateCheck() {
-    if (g_check_in_progress) return;
-    g_check_in_progress = true;
+    // Claim the flag under the lock, not just check-then-set unlocked — two POSTs
+    // landing close together (e.g. a double-tap) could otherwise both see "not running"
+    // and both spawn a task.
+    portENTER_CRITICAL(&g_check_mux);
+    bool already_running = g_check_in_progress;
+    if (!already_running) g_check_in_progress = true;
+    portEXIT_CRITICAL(&g_check_mux);
+    if (already_running) return;
+
     if (xTaskCreatePinnedToCore(UpdateCheckTaskBody, "ota_check_req", 12288, nullptr, 1, nullptr, 1) !=
         pdPASS) {
+        portENTER_CRITICAL(&g_check_mux);
         g_check_in_progress = false;
+        // Reset fully, not just the message — otherwise a stale success/update_available
+        // from an earlier real check would survive alongside this failure's message, and
+        // GetLastCheckResult()'s caller only checks success before trusting the rest.
+        g_last_check_result = UpdateCheckResult();
         strlcpy(g_last_check_result.message, "Prüf-Task konnte nicht gestartet werden",
                 sizeof(g_last_check_result.message));
+        portEXIT_CRITICAL(&g_check_mux);
     }
 }
 
-bool IsUpdateCheckInProgress() { return g_check_in_progress; }
+bool IsUpdateCheckInProgress() {
+    portENTER_CRITICAL(&g_check_mux);
+    bool in_progress = g_check_in_progress;
+    portEXIT_CRITICAL(&g_check_mux);
+    return in_progress;
+}
 
-UpdateCheckResult GetLastCheckResult() { return g_last_check_result; }
+UpdateCheckResult GetLastCheckResult() {
+    portENTER_CRITICAL(&g_check_mux);
+    UpdateCheckResult result = g_last_check_result;
+    portEXIT_CRITICAL(&g_check_mux);
+    return result;
+}
 
 // Downloads one artifact (app binary or filesystem image), verifies its sha256 and
 // Ed25519 signature against the actual downloaded bytes, and flashes it via `command`/
