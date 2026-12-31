@@ -1262,9 +1262,14 @@ void Loop() {
     // vehicles still have no name, every kVehicleNameRetryIntervalMs, is a cheap, safe way
     // to self-heal that without touching the underlying link instability — MQTT redelivers
     // a topic's retained message on every SUBSCRIBE, whether or not already subscribed.
+    // Same reconnect race as the graph-chunk retry's own guard below: this timestamp is a
+    // function-static, never reset on reconnect, so without checking
+    // g_deferred_subscribe_pending a reconnect once uptime exceeds kVehicleNameRetryIntervalMs
+    // could fire this on the very first Loop() tick after connect — defeating the 5s
+    // deferral Subscribe() just armed for these exact topics.
     constexpr uint32_t kVehicleNameRetryIntervalMs = 30000;
     static uint32_t last_vehicle_name_retry_ms = 0;
-    if (now_ms - last_vehicle_name_retry_ms >= kVehicleNameRetryIntervalMs) {
+    if (!g_deferred_subscribe_pending && now_ms - last_vehicle_name_retry_ms >= kVehicleNameRetryIntervalMs) {
         last_vehicle_name_retry_ms = now_ms;
         for (uint8_t i = 0; i < openwb::GraphSample::kMaxVehicles; ++i) {
             char name[24] = "";
