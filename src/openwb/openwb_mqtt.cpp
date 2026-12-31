@@ -1292,7 +1292,15 @@ void Loop() {
     constexpr uint32_t kGraphChunkRetryIntervalMs = 30000;
     constexpr uint16_t kAllGraphChunksSeenMask =
         static_cast<uint16_t>((1u << state::AppState::kLiveGraphChunkCount) - 1);
-    if (g_graph_chunks_seen_mask != kAllGraphChunksSeenMask && g_graph_chunk_retries_left > 0 &&
+    // The mask/budget/timestamp above are only actually reset inside
+    // DoDeferredGraphSubscribe, not by Subscribe() itself on a reconnect — so right after a
+    // reconnect they can still hold a stale, incomplete snapshot from the connection that
+    // just dropped. Without this guard, that stale state could satisfy every condition below
+    // on the very next Loop() tick, firing the large openWB/graph/+ burst immediately
+    // instead of waiting the 5s this whole deferral exists to enforce, and spending one of
+    // the 6 retries for nothing.
+    if (!g_deferred_subscribe_pending && g_graph_chunks_seen_mask != kAllGraphChunksSeenMask &&
+        g_graph_chunk_retries_left > 0 &&
         now_ms - g_last_graph_chunk_retry_ms >= kGraphChunkRetryIntervalMs) {
         g_last_graph_chunk_retry_ms = now_ms;
         --g_graph_chunk_retries_left;
