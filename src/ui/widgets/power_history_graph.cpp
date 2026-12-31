@@ -131,6 +131,95 @@ lv_color_t VehicleSeriesColor(uint8_t index, bool dark_mode) {
     return lv_color_make(c.r, c.g, c.b);
 }
 
+// LVGL's chart widget (LV_CHART_TYPE_LINE) only ever draws lines and point bullets —
+// there is no built-in area fill under a line series (confirmed against its own
+// draw_series_line in lv_chart.c: it has no concept of a baseline at all). Filling the
+// area under each power-flow line, like quartz's own HistoryChart.vue, means drawing it
+// by hand. g_fill_* below is the per-series data DrawSeriesFillAreasCb needs at draw
+// time, written by SetPowerHistorySamples (values) and OnLegendEntryClicked (hidden) —
+// file-scope rather than per-handle: this file only ever has one chart on screen at
+// once (same reasoning as SetPowerHistorySamples' own "static" locals below), and a
+// draw event callback's user_data would anyway have the same lifetime problem
+// CreatePowerHistoryGraph's own handles have (it's still being built, not yet at its
+// final, caller-owned address, when the callback is wired up).
+int32_t g_fill_values[kPowerGraphSeriesCount][kPowerGraphMaxPoints];
+lv_color_t g_fill_colors[kPowerGraphSeriesCount];
+bool g_fill_hidden[kPowerGraphSeriesCount];
+uint32_t g_fill_point_count = 0;
+int32_t g_fill_axis_min = -kMinAxisSpanW / 2;
+int32_t g_fill_axis_max = kMinAxisSpanW / 2;
+
+// Opacity of the area under each line, as a fraction of that series' own line color —
+// low enough that two overlapping fills (e.g. PV and Netz both sitting near zero) don't
+// turn into a solid wall of color. Roughly matches quartz's own HistoryChart.vue
+// (backgroundColor alpha 0.12-0.18).
+constexpr lv_opa_t kFillAreaOpa = 42;
+
+// Hooked on h.chart's LV_EVENT_DRAW_MAIN_BEGIN, which LVGL always sends before the
+// chart's own class handler draws its lines on LV_EVENT_DRAW_MAIN (see lv_refr.c:
+// DRAW_MAIN_BEGIN -> DRAW_MAIN -> DRAW_MAIN_END for every widget) — so this paints each
+// series' fill first, and the crisp line renders on top of it afterward, not the other
+// way around. Geometry (pad/border/content box, x/y mapping) mirrors lv_chart.c's own
+// draw_series_line exactly, using only its public getters, so the fill lines up with the
+// chart's own lines pixel-for-pixel without reaching into any private LVGL struct.
+void DrawSeriesFillAreasCb(lv_event_t* e) {
+    if (g_fill_point_count < 2) return;
+    lv_obj_t* chart = lv_event_get_target_obj(e);
+    lv_layer_t* layer = lv_event_get_layer(e);
+
+    lv_area_t coords;
+    lv_obj_get_coords(chart, &coords);
+    int32_t border_width = lv_obj_get_style_border_width(chart, LV_PART_MAIN);
+    int32_t pad_left = lv_obj_get_style_pad_left(chart, LV_PART_MAIN) + border_width;
+    int32_t pad_top = lv_obj_get_style_pad_top(chart, LV_PART_MAIN) + border_width;
+    int32_t w = lv_obj_get_content_width(chart);
+    int32_t h = lv_obj_get_content_height(chart);
+    int32_t x_ofs = coords.x1 + pad_left - lv_obj_get_scroll_left(chart);
+    int32_t y_ofs = coords.y1 + pad_top - lv_obj_get_scroll_top(chart);
+
+    // The area fills toward zero, not toward the chart's own floor — the natural
+    // baseline for power flows that can go negative (e.g. grid export). lv_map clamps
+    // its output to the given range, so if 0 sits outside the current axis range this
+    // just lands on whichever edge is closer, extending the fill to that edge instead.
+    int32_t baseline_y = lv_map(0, g_fill_axis_min, g_fill_axis_max, y_ofs + h, y_ofs);
+
+    lv_draw_triangle_dsc_t tri;
+    lv_draw_triangle_dsc_init(&tri);
+    tri.base.layer = layer;
+
+    for (uint8_t s = 0; s < kPowerGraphSeriesCount; ++s) {
+        if (g_fill_hidden[s]) continue;
+        tri.color = g_fill_colors[s];
+        tri.opa = kFillAreaOpa;
+        for (uint32_t i = 0; i + 1 < g_fill_point_count; ++i) {
+            int32_t v0 = g_fill_values[s][i];
+            int32_t v1 = g_fill_values[s][i + 1];
+            if (v0 == LV_CHART_POINT_NONE || v1 == LV_CHART_POINT_NONE) continue;
+            int32_t x0 = x_ofs + static_cast<int32_t>((static_cast<int64_t>(w) * i) / (g_fill_point_count - 1));
+            int32_t x1 = x_ofs + static_cast<int32_t>((static_cast<int64_t>(w) * (i + 1)) / (g_fill_point_count - 1));
+            int32_t y0 = lv_map(v0, g_fill_axis_min, g_fill_axis_max, y_ofs + h, y_ofs);
+            int32_t y1 = lv_map(v1, g_fill_axis_min, g_fill_axis_max, y_ofs + h, y_ofs);
+
+            // The quad between this segment's two points and the baseline, as two
+            // triangles — lv_draw_triangle is the only filled-shape primitive LVGL's
+            // software renderer offers here (no general polygon fill).
+            tri.p[0].x = x0;
+            tri.p[0].y = y0;
+            tri.p[1].x = x1;
+            tri.p[1].y = y1;
+            tri.p[2].x = x1;
+            tri.p[2].y = baseline_y;
+            lv_draw_triangle(layer, &tri);
+
+            tri.p[1].x = x1;
+            tri.p[1].y = baseline_y;
+            tri.p[2].x = x0;
+            tri.p[2].y = baseline_y;
+            lv_draw_triangle(layer, &tri);
+        }
+    }
+}
+
 // Per-legend-entry click state: tapping a legend dot/label shows or hides that one series
 // on the chart, like most charting libraries' legends. Heap-allocated (lv_malloc) because
 // the number of entries is caller-supplied and each needs its own {chart, series} pair to
@@ -143,6 +232,10 @@ struct LegendToggleContext {
     lv_color_t color;
     lv_color_t muted_color;
     bool hidden;
+    // Index into g_fill_hidden (see DrawSeriesFillAreasCb) for the kPowerGraphSeriesCount
+    // power-flow entries this legend toggles; -1 for every other legend entry (SoC lines),
+    // which don't have an area fill to hide.
+    int8_t fill_index;
 };
 
 void OnLegendEntryClicked(lv_event_t* e) {
@@ -151,6 +244,7 @@ void OnLegendEntryClicked(lv_event_t* e) {
     lv_chart_hide_series(ctx->chart, ctx->series, ctx->hidden);
     lv_obj_set_style_bg_color(ctx->dot, ctx->hidden ? ctx->muted_color : ctx->color, LV_PART_MAIN);
     lv_obj_set_style_text_opa(ctx->label, ctx->hidden ? LV_OPA_50 : LV_OPA_COVER, LV_PART_MAIN);
+    if (ctx->fill_index >= 0) g_fill_hidden[ctx->fill_index] = ctx->hidden;
 }
 
 void OnLegendEntryDeleted(lv_event_t* e) {
@@ -159,11 +253,14 @@ void OnLegendEntryDeleted(lv_event_t* e) {
 }
 
 // Wires up one legend dot+label as a show/hide toggle for `series` — shared by the
-// power-flow legend loop and the standalone "Akku %" entry below.
+// power-flow legend loop and the standalone "Akku %" entry below. `fill_index` is the
+// power-flow series' slot in g_fill_hidden, or -1 for every other legend entry — see
+// LegendToggleContext's own comment.
 void MakeLegendEntryToggleable(lv_obj_t* entry, lv_obj_t* dot, lv_obj_t* label, lv_obj_t* chart,
-                                lv_chart_series_t* series, lv_color_t color, lv_color_t muted_color) {
+                                lv_chart_series_t* series, lv_color_t color, lv_color_t muted_color,
+                                int8_t fill_index = -1) {
     auto* ctx = static_cast<LegendToggleContext*>(lv_malloc(sizeof(LegendToggleContext)));
-    *ctx = LegendToggleContext{chart, series, dot, label, color, muted_color, false};
+    *ctx = LegendToggleContext{chart, series, dot, label, color, muted_color, false, fill_index};
     lv_obj_add_flag(entry, LV_OBJ_FLAG_CLICKABLE);
     // A dot plus a short 11px label is a small target on its own — real padding (grows
     // the entry's own box, unlike ext_click_area's invisible margin) plus a generous extra
@@ -359,7 +456,16 @@ PowerHistoryGraphHandles CreatePowerHistoryGraph(lv_obj_t* parent, const lv_colo
         lv_chart_series_t* ser = lv_chart_add_series(h.chart, colors[i], LV_CHART_AXIS_PRIMARY_Y);
         lv_chart_set_all_values(h.chart, ser, LV_CHART_POINT_NONE); // empty until real samples arrive
         h.series[i] = ser;
+        g_fill_colors[i] = colors[i];
+        g_fill_hidden[i] = false;
     }
+    // Nothing to fill until SetPowerHistorySamples runs for the first time — matters
+    // when a screen is rebuilt (e.g. dark-mode toggle) and this file-scope state still
+    // holds the previous instance's last values otherwise.
+    g_fill_point_count = 0;
+    g_fill_axis_min = -kMinAxisSpanW / 2;
+    g_fill_axis_max = kMinAxisSpanW / 2;
+    lv_obj_add_event_cb(h.chart, DrawSeriesFillAreasCb, LV_EVENT_DRAW_MAIN_BEGIN, nullptr);
     lv_chart_set_axis_range(h.chart, LV_CHART_AXIS_PRIMARY_Y, -kMinAxisSpanW / 2, kMinAxisSpanW / 2);
     lv_scale_set_range(h.y_scale, -kMinAxisSpanW / 2, kMinAxisSpanW / 2);
 
@@ -407,7 +513,7 @@ PowerHistoryGraphHandles CreatePowerHistoryGraph(lv_obj_t* parent, const lv_colo
         lv_label_set_text(label, labels[i]);
         lv_obj_set_style_text_font(label, &font_sans_11, LV_PART_MAIN);
         lv_obj_set_style_text_color(label, theme_colors.muted, LV_PART_MAIN);
-        MakeLegendEntryToggleable(entry, dot, label, h.chart, h.series[i], colors[i], theme_colors.muted);
+        MakeLegendEntryToggleable(entry, dot, label, h.chart, h.series[i], colors[i], theme_colors.muted, i);
     }
     {
         lv_obj_t* entry = CreateGroupRow(legend, LV_FLEX_ALIGN_START, 5);
@@ -487,13 +593,21 @@ void SetPowerHistorySamples(const PowerHistoryGraphHandles& handles, const openw
     uint32_t end_offset = std::min<uint32_t>(handles.zoom_window_end_offset, available - capacity);
     lv_chart_set_point_count(handles.chart, capacity);
     lv_chart_set_point_count(handles.soc_chart, capacity);
+    // Always set, even when count == 0 (capacity still ends up 1, see above, and that one
+    // point is LV_CHART_POINT_NONE — DrawSeriesFillAreasCb's own point_count < 2 check
+    // then naturally skips drawing anything, no separate "no data" case needed here).
+    g_fill_point_count = capacity;
 
+    // g_fill_values (file-scope, see its own comment) doubles as this function's "too
+    // large for the stack" buffer for the values just pushed into the chart — no separate
+    // copy needed since DrawSeriesFillAreasCb only ever needs to read back exactly what
+    // was last written here.
+    //
     // static — far too large to put on the stack, and this function is never reentrant
     // (one UI task, one chart).
-    static int32_t values[kPowerGraphSeriesCount][kPowerGraphMaxPoints];
     // Battery/vehicle SoC ride soc_chart's own 0-100% axis — kept in their own arrays/loop
-    // rather than folded into values[]/series_values[] above, since they must never factor
-    // into the primary chart's watt-based min/max autoscaling below.
+    // rather than folded into g_fill_values[]/series_values[] above, since they must never
+    // factor into the primary chart's watt-based min/max autoscaling below.
     static int32_t soc_values[kPowerGraphMaxPoints];
     static int32_t vehicle_values[openwb::GraphSample::kMaxVehicles][kPowerGraphMaxPoints];
     // Whether each vehicle index has at least one real (non-kNoVehicle) reading anywhere
@@ -503,11 +617,21 @@ void SetPowerHistorySamples(const PowerHistoryGraphHandles& handles, const openw
     // 0 when count already fits, same as before.
     uint32_t first_sample = count > 0 ? count - capacity - end_offset : 0;
 
+    // "Quellen oben, Verbrauch unten": chargepoint/house/consumer, plus battery (+ while
+    // charging in this project's own sign convention, same as quartz's), are the
+    // consumption side — flipping their sign draws them below the zero line instead of
+    // above it, while pv/grid (indices 0/1, never flipped) stay the sources above it.
+    // Matches quartz's own belowZero.ts BELOW_ZERO set (house, consumer, chargepoint,
+    // battery) by series index into the fixed pv/grid/battery/chargepoint/house/consumer
+    // order documented on kPowerGraphSeriesCount.
+    bool below_zero = config::Store().Get().graph_consumption_below_zero;
+    constexpr bool kFlipSeries[kPowerGraphSeriesCount] = {false, false, true, true, true, true};
+
     float min_w = 0;
     float max_w = 0;
     bool any = false;
     if (count == 0) {
-        for (uint8_t s = 0; s < kPowerGraphSeriesCount; ++s) values[s][0] = LV_CHART_POINT_NONE;
+        for (uint8_t s = 0; s < kPowerGraphSeriesCount; ++s) g_fill_values[s][0] = LV_CHART_POINT_NONE;
         soc_values[0] = LV_CHART_POINT_NONE;
         for (uint8_t v = 0; v < openwb::GraphSample::kMaxVehicles; ++v) vehicle_values[v][0] = LV_CHART_POINT_NONE;
     }
@@ -517,7 +641,8 @@ void SetPowerHistorySamples(const PowerHistoryGraphHandles& handles, const openw
         float series_values[kPowerGraphSeriesCount] = {sample.pv_w,          sample.grid_w,     sample.battery_w,
                                                         sample.chargepoint_w, sample.house_w,    sample.consumer_w};
         for (uint8_t s = 0; s < kPowerGraphSeriesCount; ++s) {
-            values[s][p] = static_cast<int32_t>(std::lround(series_values[s]));
+            if (below_zero && kFlipSeries[s]) series_values[s] = -series_values[s];
+            g_fill_values[s][p] = static_cast<int32_t>(std::lround(series_values[s]));
             if (!any || series_values[s] < min_w) min_w = series_values[s];
             if (!any || series_values[s] > max_w) max_w = series_values[s];
             any = true;
@@ -536,7 +661,7 @@ void SetPowerHistorySamples(const PowerHistoryGraphHandles& handles, const openw
 
     for (uint8_t s = 0; s < kPowerGraphSeriesCount; ++s) {
         if (handles.series[s] == nullptr) continue;
-        lv_chart_set_series_values(handles.chart, handles.series[s], values[s], capacity);
+        lv_chart_set_series_values(handles.chart, handles.series[s], g_fill_values[s], capacity);
     }
     if (handles.soc_series != nullptr) {
         lv_chart_set_series_values(handles.soc_chart, handles.soc_series, soc_values, capacity);
@@ -558,7 +683,7 @@ void SetPowerHistorySamples(const PowerHistoryGraphHandles& handles, const openw
     // duration for however much time this buffer currently spans, rather than a fixed
     // count whose spacing drifts to arbitrary values as the live window grows.
     // lv_scale_set_text_src only stores the pointer, not a copy, so both the label text and
-    // the pointer array must outlive this call — static, like values[]/soc_values[] above,
+    // the pointer array must outlive this call — static, like g_fill_values[]/soc_values[] above,
     // for the same reason (and this function's own non-reentrancy, noted above).
     uint32_t tick_count = kPowerGraphMaxTimeTicks;
     if (count >= 2) {
@@ -600,6 +725,8 @@ void SetPowerHistorySamples(const PowerHistoryGraphHandles& handles, const openw
     int32_t axis_min, axis_max;
     int32_t y_tick_count;
     ComputeNiceAxisRange(wanted_min, wanted_max, kYAxisTickCount, &axis_min, &axis_max, &y_tick_count);
+    g_fill_axis_min = axis_min;
+    g_fill_axis_max = axis_max;
     lv_chart_set_axis_range(handles.chart, LV_CHART_AXIS_PRIMARY_Y, axis_min, axis_max);
     lv_scale_set_range(handles.y_scale, axis_min, axis_max);
     lv_scale_set_total_tick_count(handles.y_scale, y_tick_count);

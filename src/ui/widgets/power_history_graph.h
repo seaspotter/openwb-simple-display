@@ -106,7 +106,9 @@ void UpdatePowerHistoryGraphHeader(const PowerHistoryGraphHandles& handles, cons
 // Renders `count` samples (oldest first) as the chart's entire content, replacing
 // whatever was there before — call whenever the underlying buffer changes (live: every
 // refresh tick; day: once per fetch). 0 samples clears the chart rather than leaving
-// stale data on screen. Autoscales the Y axis to fit.
+// stale data on screen. Autoscales the Y axis to fit. Also fills the area under each
+// power-flow line, and — per config::AppConfig::graph_consumption_below_zero — flips
+// consumption-side series below the zero line; see this function's own definition.
 void SetPowerHistorySamples(const PowerHistoryGraphHandles& handles, const openwb::GraphSample* samples,
                             uint16_t count);
 
