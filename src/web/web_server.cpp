@@ -29,8 +29,13 @@ void InitServer() {
 
     RegisterApiRoutes(g_server);
 
-    // src/web/www/ is mirrored into data/ at build time.
-    g_server.serveStatic("/", LittleFS, "/").setDefaultFile("index.html");
+    // src/web/www/ is mirrored into data/ at build time. no-cache (not no-store): still
+    // lets the browser keep a copy, but forces a conditional revalidation every load
+    // instead of trusting it blindly — without this, a browser tab left open across an
+    // OTA update can keep running old app.js against a newer firmware's API responses
+    // (reproduced live: an old app.js's /api/ota/check response shape no longer matched
+    // a newer async version, rendering "Prüfung fehlgeschlagen: undefined").
+    g_server.serveStatic("/", LittleFS, "/").setDefaultFile("index.html").setCacheControl("no-cache");
 
     g_server.begin();
     util::LogInfo(kTag, "web server started");
