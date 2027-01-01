@@ -1,7 +1,6 @@
 #include "openwb_mqtt.h"
 
 #include <PubSubClient.h>
-#include <Stream.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 
@@ -9,7 +8,6 @@
 #include <cstring>
 
 #include "config/config_store.h"
-#include "openwb_graph_parse.h"
 #include "openwb_mqtt_topics.h"
 #include "state/app_state.h"
 #include "util/logging.h"
@@ -27,81 +25,17 @@ namespace {
 constexpr char kTag[] = "openwb_mqtt";
 constexpr char kSimpleApiChargepointPrefix[] = "openWB/simpleAPI/chargepoint/";
 constexpr char kRawChargepointPrefix[] = "openWB/chargepoint/";
-#ifdef ARDUINO_ESP32P4_DEV
-constexpr char kVehiclePrefix[] = "openWB/vehicle/";
-#endif
 constexpr uint32_t kReconnectIntervalMs = 5000;
 constexpr uint8_t kMaxMessagesPerLoop = 20; // drain a backlog instead of lagging behind it
 // openWB/chargepoint/<id>/set/log's JSON payload (charging session totals) runs well
 // past 256 bytes on a real install with charging history — measured ~800 bytes live.
 // Must match the PubSubClient buffer set via setBufferSize() below, or the real MQTT
-// packet arrives intact but gets truncated again by our own local copy of it (see
-// kScalarPayloadScratchSize, the size that copy itself actually uses).
-#ifdef ARDUINO_ESP32P4_DEV
-// JC8012P4A1C-only: the power-history graph's two big topic families need far more than
-// any ordinary simpleAPI scalar — a single openWB/graph/alllivevaluesJsonN chunk can hold
-// up to 50 JSON lines (tens of KB on an install with many components), and a getDailyLog
-// reply is one single, non-chunked message for an entire day (288 entries, each with a
-// nested per-component breakdown — potentially bigger still). This is PubSubClient's own
-// receive buffer (a single heap allocation, not per-message), and CONFIG_SPIRAM_MALLOC_
-// ALWAYSINTERNAL=4096 in this board's sdkconfig means anything this size automatically
-// lands in PSRAM, not the much tighter internal SRAM both tasks' stacks/heap share — so
-// this costs real flash-adjacent PSRAM, not anything scarce. Not applied to the
-// ESP32-S3 board, which never shows this graph and would otherwise carry the cost of a
-// feature it can't use.
-//
-// Capped at 65535, not sized to the comment above's "potentially bigger still" — this is
-// PubSubClient::setBufferSize(uint16_t)'s hard ceiling. An earlier version of this code set
-// 256*1024 here, which silently wrapped to 0 going into that uint16_t parameter; 0 makes
-// setBufferSize() fail outright (it explicitly refuses to go back to 0) and leaves the real
-// buffer at its tiny constructor default, so every oversized retained graph/day-log message
-// then got read back from the socket one byte at a time (to stay in sync with the stream)
-// while mostly being discarded — slow enough on real hardware to starve the idle task and
-// trip the watchdog. A getDailyLog reply for a system with many configured components could
-// still exceed even 65535; deserializeJson() already rejects a truncated payload with a
-// DeserializationError (logged, not acted on) rather than parsing it as if complete, so that
-// case degrades to "this day's chart silently stays empty" instead of corrupting anything.
-constexpr size_t kMqttBufferSize = 65535;
-#else
+// packet arrives intact but gets truncated again by our own local copy of it.
 constexpr size_t kMqttBufferSize = 1200;
-#endif
-// The OnMessage callback's own local copy of an ordinary (small, scalar) payload, kept
-// separate from kMqttBufferSize above so that bump doesn't also force a 64KB *stack*
-// array into existence — see OnMessage, which parses the graph/day-log topics directly
-// out of the raw (heap-backed) payload instead of through this at all.
-constexpr size_t kScalarPayloadScratchSize = 1200;
 
 WiFiClient g_plain_client;
 WiFiClientSecure g_secure_client;
 PubSubClient g_mqtt;
-char g_client_id[48] = ""; // set once in Connect(); reused by RequestDailyLog's command topic
-uint32_t g_last_message_ms = 0; // last time OnMessage actually ran; see MillisSinceLastMessage
-
-// PubSubClient::subscribe() just writes the SUBSCRIBE packet directly, with no read or
-// yield afterward — fine in isolation, but Subscribe() below fires well over a dozen of
-// these back-to-back right after every connect, and on this project's weakest link (the
-// JC8012P4A1C's ESP32-C6 hosted-over-SDIO WiFi) that can queue packets faster than the
-// link actually drains them. Reproduced live: of two configured chargepoints, the SECOND
-// one in chargepoint_ids (last into the burst, since Subscribe()'s per-chargepoint loop
-// runs in order) never received any data for an entire session across multiple
-// reconnects, while the first one did — not random loss, which wouldn't so consistently
-// favor whichever topic happens to go out earliest. A short delay after every subscribe
-// call everywhere in this file goes through this instead of calling g_mqtt.subscribe()
-// directly, giving the link time to actually send each packet before the next one is
-// even built, rather than trying to queue over a dozen at once.
-bool SubscribeTopic(const char* topic) {
-    bool ok = g_mqtt.subscribe(topic);
-    delay(20);
-    return ok;
-}
-
-#ifdef ARDUINO_ESP32P4_DEV
-// "" until the first RequestDailyLog call; tracked so a later call (a different date, or
-// the same date again after a reconnect) can unsubscribe the old topic first — openWB
-// answers on a per-date topic forever (retained-like in practice, though published
-// without the retain flag), so an abandoned subscription would otherwise just sit there.
-char g_daily_log_subscribed_topic[40] = "";
-#endif
 
 // Auto-discovers any extra sub-counter ("Zähler") or consumer ("Verbraucher") beyond the
 // grid root via openWB's own counter hierarchy topic, instead of requiring the user to
@@ -158,14 +92,6 @@ constexpr uint8_t kMaxExtraConsumers = kMaxTreeNodes;
 // connect.
 uint8_t g_root_counter_id = 0;
 bool g_root_counter_id_known = false;
-// Bounded retry budget for Loop()'s hierarchy-root-id retry (see its own comment) — same
-// lost-subscribe-packet mechanism as the chargepoint retry above, but for the one topic
-// almost everything else in this file depends on, so it gets a longer budget. Re-armed on
-// every (re)connect in Subscribe() even though g_root_counter_id_known itself never resets
-// once learned — a reconnect after it's already known never needs to retry.
-constexpr uint8_t kHierarchyRootIdMaxRetries = 10;
-uint8_t g_hierarchy_root_id_retries_left = kHierarchyRootIdMaxRetries;
-uint32_t g_last_hierarchy_root_id_retry_ms = 0;
 // The root home-consumption-flag topic currently subscribed to, so a changed root id (in
 // practice: only ever going from unknown to known once per connection) unsubscribes the
 // stale topic instead of leaking a subscription. Empty when nothing's subscribed yet.
@@ -247,9 +173,9 @@ uint8_t g_discovered_chargepoint_count = 0;
 void SubscribeExtraComponent(const char* component, const char* flag_field, uint8_t id) {
     char topic[80];
     snprintf(topic, sizeof(topic), "openWB/simpleAPI/%s/%u/get/power", component, id);
-    SubscribeTopic(topic);
+    g_mqtt.subscribe(topic);
     snprintf(topic, sizeof(topic), "openWB/simpleAPI/%s/%u/config/%s", component, id, flag_field);
-    SubscribeTopic(topic);
+    g_mqtt.subscribe(topic);
 }
 
 void SubscribeExtraCounter(uint8_t id) { SubscribeExtraComponent("counter", "is_home_consumption_counter", id); }
@@ -386,7 +312,7 @@ void PublishDiscoveredChargepoints() {
 void SubscribeChargepointName(uint8_t id) {
     char topic[64];
     snprintf(topic, sizeof(topic), "openWB/simpleAPI/chargepoint/%u/config/name", id);
-    SubscribeTopic(topic);
+    g_mqtt.subscribe(topic);
 }
 
 // Adds `id` to the discovered set, unless already known. Already-configured chargepoints
@@ -571,7 +497,7 @@ void EnsureRootCounterFlagSubscribed(uint8_t id) {
     snprintf(topic, sizeof(topic), "openWB/simpleAPI/counter/%u/config/is_home_consumption_counter", id);
     if (strcmp(topic, g_root_flag_topic) == 0) return; // already subscribed to the right one
     if (g_root_flag_topic[0] != '\0') g_mqtt.unsubscribe(g_root_flag_topic);
-    SubscribeTopic(topic);
+    g_mqtt.subscribe(topic);
     strlcpy(g_root_flag_topic, topic, sizeof(g_root_flag_topic));
 }
 
@@ -582,13 +508,6 @@ bool HandleHierarchyRootIdMessage(const char* topic, const char* payload) {
     g_root_counter_id = static_cast<uint8_t>(atoi(payload));
     g_root_counter_id_known = true;
     EnsureRootCounterFlagSubscribed(g_root_counter_id);
-#ifdef ARDUINO_ESP32P4_DEV
-    // Timing breadcrumb for the "how long until everything shows up" investigation —
-    // see DoDeferredGraphSubscribe's own breadcrumb and screen_status.cpp's two.
-    char msg[48];
-    snprintf(msg, sizeof(msg), "hierarchy root id received at %lums", static_cast<unsigned long>(millis()));
-    util::LogInfo(kTag, msg);
-#endif
     return true;
 }
 
@@ -692,17 +611,6 @@ void HandleChargepointMessage(uint8_t id, const char* suffix, const char* payloa
     }
 
     if (!ParseChargepointField(suffix, payload, status)) return; // unrecognized suffix
-    // Diagnostic breadcrumb for the subscribe-pacing fix above (see SubscribeTopic's own
-    // comment) — logs once per chargepoint per connection, right when it first recovers,
-    // so a debug-log read after a future reconnect can confirm every configured
-    // chargepoint actually went valid, not just "any" (screen_status.cpp's own log only
-    // ever needed that much for the UI, which doesn't distinguish which one first showed
-    // real data).
-    if (!status.valid) {
-        char msg[48];
-        snprintf(msg, sizeof(msg), "chargepoint %u valid at %lums", id, static_cast<unsigned long>(millis()));
-        util::LogInfo(kTag, msg);
-    }
     status.id = id;
     status.valid = true;
     status.last_update_ms = millis();
@@ -810,238 +718,8 @@ bool ParseIdAfterPrefix(const char* topic, const char* prefix, uint8_t* out_id, 
     return true;
 }
 
-// Bounded per-slot retry budget for Loop()'s chargepoint-subscribe retry (see its own
-// comment) — re-armed for every configured slot on every (re)connect in Subscribe(), same
-// reasoning as the graph-chunk budget below. Not under ARDUINO_ESP32P4_DEV — the retry
-// itself applies to every board, unlike almost everything else in this file.
-constexpr uint8_t kChargepointSubscribeMaxRetries = 6;
-uint8_t g_chargepoint_subscribe_retries_left[config::AppConfig::kMaxChargepoints] = {};
-// Also reset in Subscribe(), same reasoning as g_last_graph_chunk_retry_ms below.
-uint32_t g_last_chargepoint_subscribe_retry_ms = 0;
-
-#ifdef ARDUINO_ESP32P4_DEV
-// Captures one entire incoming MQTT publish payload into a single growable PSRAM-backed
-// buffer, bypassing PubSubClient's own receive buffer (capped at uint16_t — see
-// kMqttBufferSize's comment) entirely. Wired in via PubSubClient::setStream() in Connect(),
-// which calls write() once per payload byte for every publish, with no topic awareness of
-// its own — see OnMessage's SinkResetGuard for how that's handled. Exists solely for
-// getDailyLog's reply: a real day log was measured at 461KB on just one real install —
-// far past what could ever fit in a uint16_t-bounded buffer — yet openWB sends it as one
-// single, non-chunked message (unlike the live feed's 16 retained chunks), so there's no
-// way to shrink it from this side of the protocol.
-class GrowableByteSink : public Stream {
-public:
-    size_t write(uint8_t b) override {
-        if (length_ >= capacity_ && !Grow()) return 0; // past the safety cap — drop it
-        buffer_[length_++] = b;
-        return 1;
-    }
-    int available() override { return 0; } // write-only: PubSubClient never reads this back
-    int read() override { return -1; }
-    int peek() override { return -1; }
-
-    const uint8_t* data() const { return buffer_; }
-    size_t length() const { return length_; }
-    // Keeps the underlying allocation (reused for the next message) — only the "how much
-    // of it is this message's data" counter goes back to zero.
-    void Reset() { length_ = 0; }
-
-private:
-    bool Grow() {
-        if (capacity_ >= kMaxBytes) return false;
-        size_t new_capacity = capacity_ == 0 ? 8192 : capacity_ * 2;
-        if (new_capacity > kMaxBytes) new_capacity = kMaxBytes;
-        uint8_t* new_buffer = static_cast<uint8_t*>(realloc(buffer_, new_capacity));
-        if (new_buffer == nullptr) return false; // out of (P)SRAM — keep the old buffer, just stop growing
-        buffer_ = new_buffer;
-        capacity_ = new_capacity;
-        return true;
-    }
-
-    // Generous headroom over the one real measurement this project has (461KB) for a
-    // bigger/future install, while still bounding a runaway allocation from a corrupt or
-    // unexpectedly huge message — deserializeJson() already turns a payload truncated by
-    // this cap into a clean DeserializationError (logged, not acted on) rather than
-    // quietly parsing a partial day as if it were complete.
-    static constexpr size_t kMaxBytes = 768 * 1024;
-    uint8_t* buffer_ = nullptr;
-    size_t capacity_ = 0;
-    size_t length_ = 0;
-};
-
-GrowableByteSink g_daily_log_sink;
-
-constexpr char kAllLiveValuesPrefix[] = "alllivevaluesJson";
-
-// Bit i set once chunk i+1's retained message has been seen since the last (re)connect
-// (whether it carried real samples or graphing.sh's "-" not-populated-yet placeholder) —
-// used by Loop()'s retry below to tell "the whole openWB/graph/+ burst arrived" from "some
-// of it got lost," since this board's weak RSSI occasionally drops a message mid-burst
-// (same mechanism already confirmed and fixed for vehicle names). Reset in
-// DoDeferredGraphSubscribe(), not Subscribe() itself — see Loop()'s retry guard below.
-static_assert(state::AppState::kLiveGraphChunkCount <= 16, "g_graph_chunks_seen_mask is 16 bits");
-uint16_t g_graph_chunks_seen_mask = 0;
-// Unbounded on purpose: every chunk's bit above gets set the moment ITS OWN retained
-// message is seen, placeholder or not, so once all 16 are in this naturally stops
-// retrying — there's no "legitimate forever-missing chunk" case left to cap against, only
-// a connection too broken to deliver any of them yet, which just means keep trying.
-// Also reset in DoDeferredGraphSubscribe() so the first retry is a full
-// kGraphChunkRetryIntervalMs after THIS burst, not however long it's been since some
-// earlier one.
-uint32_t g_last_graph_chunk_retry_ms = 0;
-uint32_t g_last_vehicle_name_retry_ms = 0; // see Loop()'s retry and DoDeferredGraphSubscribe()
-
-#ifdef ARDUINO_ESP32P4_DEV
-// See Subscribe()'s own comment and DoDeferredGraphSubscribe below — the graph/vehicle-
-// name subscriptions are deliberately asked for a few seconds after everything else.
-bool g_deferred_subscribe_pending = false;
-uint32_t g_deferred_subscribe_armed_at_ms = 0;
-constexpr uint32_t kDeferredSubscribeDelayMs = 5000;
-#endif
-
-// Splits `payload` (NOT NUL-terminated — a raw slice of PubSubClient's own receive
-// buffer) into newline-separated lines and parses each into `out`. Returns how many of
-// up to `max_count` lines parsed successfully — a malformed or partial line (the last
-// line of a mid-write snapshot, in principle) is just skipped, not fatal to the rest.
-uint8_t ParseLiveChunkLines(const uint8_t* payload, size_t length, openwb::GraphSample* out, uint8_t max_count) {
-    uint8_t count = 0;
-    size_t line_start = 0;
-    for (size_t i = 0; i <= length && count < max_count; ++i) {
-        if (i == length || payload[i] == '\n') {
-            size_t line_len = i - line_start;
-            if (line_len > 0 &&
-                openwb::graph::ParseLiveSampleLine(reinterpret_cast<const char*>(payload + line_start), line_len,
-                                                    out[count])) {
-                ++count;
-            }
-            line_start = i + 1;
-        }
-    }
-    return count;
-}
-
-// `chunk_suffix` is whatever followed "openWB/graph/" in the topic — "alllivevaluesJson3",
-// the bare "alllivevaluesJson" (graphing.sh's duplicate of chunk 1, ignored here), or
-// "lastlivevaluesJson" (a single most-recent value, not history — also ignored; this
-// project already gets an equivalent live reading from its own simpleAPI subscriptions).
-void HandleGraphMessage(const char* chunk_suffix, const uint8_t* payload, size_t length) {
-    size_t prefix_len = sizeof(kAllLiveValuesPrefix) - 1;
-    if (strncmp(chunk_suffix, kAllLiveValuesPrefix, prefix_len) != 0) return;
-    const char* digits = chunk_suffix + prefix_len;
-    if (*digits == '\0') return;
-    int chunk_num = atoi(digits);
-    if (chunk_num < 1 || chunk_num > state::AppState::kLiveGraphChunkCount) return;
-    uint8_t chunk_index = static_cast<uint8_t>(chunk_num - 1);
-    g_graph_chunks_seen_mask |= static_cast<uint16_t>(1u << chunk_index);
-
-    // graphing.sh publishes a literal "-" for a chunk with fewer than 10 characters of
-    // real content — i.e. not populated yet, not "parses to zero samples".
-    if (length < 10) {
-        state::State().SetLiveGraphChunk(chunk_index, nullptr, 0);
-        return;
-    }
-    // static: OnMessage runs single-threaded on the net task's own 8KB stack, and this
-    // plus HandleDailyLogMessage's own array got inlined into one frame there, overflowing
-    // it (crash confirmed on real hardware) — moving both off the stack fixed it.
-    static openwb::GraphSample samples[50]; // = AppState::kLiveGraphChunkSize (a private detail here)
-    uint8_t count = ParseLiveChunkLines(payload, length, samples, 50);
-    state::State().SetLiveGraphChunk(chunk_index, samples, count);
-}
-
-// `date_in_topic` is the "YYYYMMDD" that followed "openWB/log/daily/" — openWB answers
-// whichever date was last asked for via RequestDailyLog, on this same topic family; this
-// project only ever has one date subscribed at a time (see RequestDailyLog), so there's
-// no ambiguity about which request a given reply belongs to. The actual payload bytes
-// come from g_daily_log_sink, not a parameter here — see its own comment for why.
-void HandleDailyLogMessage(const char* date_in_topic) {
-    if (g_daily_log_sink.length() == 0) {
-        util::LogWarn(kTag, "daily log payload empty");
-        state::State().SetDayGraphSamples(date_in_topic, nullptr, 0);
-        return;
-    }
-
-    // Built once and reused — a Filter only describes a fixed shape to keep, independent
-    // of any particular day's actual content, and ArduinoJson's own docs call out
-    // constructing one as comparatively expensive. Keeping this document's resulting
-    // parsed size small regardless of the full payload's raw size is the other half of
-    // handling a payload this big (see g_daily_log_sink) — without it, the result would
-    // carry every per-instance/day-metadata field ParseDailyLogEntry never reads (prices,
-    // forecast, ev, sh, energy_source, and non-"all" per-instance pv/bat/cp breakdowns),
-    // which is most of why the raw payload is as big as it is in the first place.
-    static JsonDocument filter;
-    static bool filter_built = false;
-    if (!filter_built) {
-        filter_built = true;
-        JsonObject entry_filter = filter["entries"][0].to<JsonObject>();
-        entry_filter["timestamp"] = true;
-        entry_filter["pv"]["all"] = true;
-        entry_filter["bat"]["all"] = true;
-        entry_filter["cp"]["all"] = true;
-        entry_filter["hc"]["all"] = true;
-        entry_filter["consumer"]["all"] = true;
-        // "*" matches every counter/ev id ArduinoJson's filter doesn't otherwise recognize
-        // (every one of them — there's no way to list real ids in a filter built before
-        // ever seeing one) — see ParseDailyLogEntry's own grid-counter summing loop and
-        // its per-vehicle "ev0".."ev5" lookup.
-        entry_filter["counter"]["*"]["grid"] = true;
-        entry_filter["counter"]["*"]["power_imported"] = true;
-        entry_filter["counter"]["*"]["power_exported"] = true;
-        entry_filter["ev"]["*"]["soc"] = true;
-    }
-
-    // PSRAM-backed (see kMqttBufferSize's comment) — even filtered down to what
-    // ParseDailyLogEntry actually reads, a full day's worth of entries is well past what's
-    // comfortable on internal SRAM alone.
-    JsonDocument doc;
-    DeserializationError err =
-        deserializeJson(doc, reinterpret_cast<const char*>(g_daily_log_sink.data()), g_daily_log_sink.length(),
-                         DeserializationOption::Filter(filter));
-    if (err != DeserializationError::Ok) {
-        util::LogWarn(kTag, "daily log payload failed to parse (truncated past the safety cap?)");
-        state::State().SetDayGraphSamples(date_in_topic, nullptr, 0);
-        return;
-    }
-
-    // static — see HandleGraphMessage's samples[] comment; this one's the bigger of the two
-    // (288 * sizeof(GraphSample) ~= 5.6KB), the one that actually overflowed the net task's
-    // stack on real hardware.
-    static openwb::GraphSample entries[state::AppState::kDayGraphCapacity];
-    uint16_t count = 0;
-    for (JsonObjectConst entry : doc["entries"].as<JsonArrayConst>()) {
-        if (count >= state::AppState::kDayGraphCapacity) break;
-        if (openwb::graph::ParseDailyLogEntry(entry, entries[count])) ++count;
-    }
-    state::State().SetDayGraphSamples(date_in_topic, entries, count);
-}
-#endif
-
 void OnMessage(char* topic, uint8_t* payload_bytes, unsigned int length) {
-    g_last_message_ms = millis();
-#ifdef ARDUINO_ESP32P4_DEV
-    // g_daily_log_sink accumulates bytes for EVERY publish, not just this one topic (see
-    // its own comment) — PubSubClient's stream hook has no topic awareness. Reset it on
-    // every way out of this function, so the next message's bytes always start from zero
-    // here rather than appending onto whatever's already in it.
-    struct SinkResetGuard {
-        ~SinkResetGuard() { g_daily_log_sink.Reset(); }
-    } sink_reset_guard;
-
-    // Dispatched before the generic small-scalar path below: these can be tens-to-
-    // hundreds of KB, parsed directly out of the raw (already-heap-backed) buffer rather
-    // than copied into a stack array first.
-    constexpr char kGraphPrefix[] = "openWB/graph/";
-    constexpr char kDailyLogPrefix[] = "openWB/log/daily/";
-    if (strncmp(topic, kGraphPrefix, sizeof(kGraphPrefix) - 1) == 0) {
-        HandleGraphMessage(topic + sizeof(kGraphPrefix) - 1, payload_bytes, length);
-        return;
-    }
-    if (strncmp(topic, kDailyLogPrefix, sizeof(kDailyLogPrefix) - 1) == 0) {
-        HandleDailyLogMessage(topic + sizeof(kDailyLogPrefix) - 1);
-        return;
-    }
-#endif
-
-    char payload[kScalarPayloadScratchSize];
+    char payload[kMqttBufferSize];
     size_t copy_len = length < sizeof(payload) - 1 ? length : sizeof(payload) - 1;
     memcpy(payload, payload_bytes, copy_len);
     payload[copy_len] = '\0';
@@ -1057,55 +735,22 @@ void OnMessage(char* topic, uint8_t* payload_bytes, unsigned int length) {
         else if (strcmp(rest, "set/charge_template") == 0) HandleChargeTemplateMessage(id, payload);
         return;
     }
-#ifdef ARDUINO_ESP32P4_DEV
-    if (ParseIdAfterPrefix(topic, kVehiclePrefix, &id, &rest)) {
-        if (strcmp(rest, "name") == 0) state::State().SetVehicleName(id, payload);
-        return;
-    }
-#endif
     HandleGlobalMessage(topic, payload);
-}
-
-// Shared by Subscribe()'s initial per-chargepoint burst and Loop()'s retry for whichever
-// chargepoint didn't go valid from that burst (see Loop()'s own comment) — one place to
-// keep the three topics in sync rather than two copies that could drift apart.
-void SubscribeChargepointTopics(uint8_t id) {
-    char topic[48];
-    snprintf(topic, sizeof(topic), "openWB/simpleAPI/chargepoint/%u/#", id);
-    SubscribeTopic(topic);
-    snprintf(topic, sizeof(topic), "openWB/chargepoint/%u/set/log", id);
-    SubscribeTopic(topic);
-    snprintf(topic, sizeof(topic), "openWB/chargepoint/%u/set/charge_template", id);
-    SubscribeTopic(topic);
 }
 
 void Subscribe() {
     const config::AppConfig& cfg = config::Store().Get();
 
     // Battery has no simpleAPI total topic yet (only PV does) — switch once it lands.
-    SubscribeTopic("openWB/simpleAPI/pv/total/get/power");
-    SubscribeTopic("openWB/bat/get/power");
-    SubscribeTopic("openWB/bat/get/soc");
-    SubscribeTopic("openWB/simpleAPI/counter/get/power");
-    SubscribeTopic("openWB/simpleAPI/counter/set/home_consumption");
+    g_mqtt.subscribe("openWB/simpleAPI/pv/total/get/power");
+    g_mqtt.subscribe("openWB/bat/get/power");
+    g_mqtt.subscribe("openWB/bat/get/soc");
+    g_mqtt.subscribe("openWB/simpleAPI/counter/get/power");
+    g_mqtt.subscribe("openWB/simpleAPI/counter/set/home_consumption");
     // Readable anonymously even with user management on — see GlobalStatus's comment.
-    SubscribeTopic("openWB/system/security/user_management_active");
-    SubscribeTopic("openWB/general/allow_unencrypted_access");
-    SubscribeTopic(kHierarchyRootIdTopic);
-#ifdef ARDUINO_ESP32P4_DEV
-    // Deferred to DoDeferredGraphSubscribe, called from Loop() a few seconds from now —
-    // not subscribed here directly. These are the only subscriptions covering
-    // potentially-large retained payloads (16 graph history chunks, each up to several
-    // KB); asking for them immediately would let the broker start streaming them before
-    // hierarchy's own reply (subscribed just above) has even been read off the socket,
-    // let alone parsed into the chargepoint-specific subscribes it triggers — on this
-    // board's weaker hosted-over-SDIO link, that reproduced live as chargepoint/flow data
-    // (and the "no chargepoint data" hint) taking noticeably longer to appear than on the
-    // S3. Giving hierarchy discovery a clear few seconds before even requesting the large
-    // stuff keeps it from ever queuing up ahead of the data that actually matters first.
-    g_deferred_subscribe_pending = true;
-    g_deferred_subscribe_armed_at_ms = millis();
-#endif
+    g_mqtt.subscribe("openWB/system/security/user_management_active");
+    g_mqtt.subscribe("openWB/general/allow_unencrypted_access");
+    g_mqtt.subscribe(kHierarchyRootIdTopic);
     // Already known from a prior connection on this boot — a new MQTT session has no memory
     // of our old subscriptions, same reconnect handling as the extra counters/consumers
     // below, so resubscribe unconditionally rather than through
@@ -1113,7 +758,7 @@ void Subscribe() {
     // g_root_flag_topic already holds the right string from before the disconnect). If the
     // root id isn't known yet, HandleHierarchyRootIdMessage subscribes it once the retained
     // id message above arrives.
-    if (g_root_counter_id_known) SubscribeTopic(g_root_flag_topic);
+    if (g_root_counter_id_known) g_mqtt.subscribe(g_root_flag_topic);
     // A single multi-level wildcard (instead of two single-level "+/id"/"+/type" ones) is
     // what actually lets this project see nodes nested behind a sub-distribution counter —
     // "+" only ever matches exactly one topic level, so the previous subscriptions could
@@ -1123,7 +768,7 @@ void Subscribe() {
     // function) because a broker ACL permissive enough for the old, narrower "+/id"/"+/type"
     // filters could still reject this broader one outright — the exact same "looks healthy,
     // discovers nothing" failure mode this whole fix is trying to make diagnosable.
-    if (!SubscribeTopic("openWB/simpleAPI/counter/get/hierarchy/1/children/#")) {
+    if (!g_mqtt.subscribe("openWB/simpleAPI/counter/get/hierarchy/1/children/#")) {
         util::LogWarn(kTag, "hierarchy subscribe failed (broker ACL?) — nested counters/consumers won't be discovered");
     }
     // Already-discovered extra counters/consumers (from a prior connection) need
@@ -1133,49 +778,16 @@ void Subscribe() {
     for (uint8_t i = 0; i < g_extra_consumer_count; ++i) SubscribeExtraConsumer(g_extra_consumers[i].id);
 
     for (uint8_t i = 0; i < cfg.chargepoint_count && i < config::AppConfig::kMaxChargepoints; ++i) {
-        SubscribeChargepointTopics(config::GetChargepointId(cfg, i));
-    }
-    // See Loop()'s retry — a fresh burst starts each slot's budget over.
-    for (uint8_t i = 0; i < config::AppConfig::kMaxChargepoints; ++i) {
-        g_chargepoint_subscribe_retries_left[i] = kChargepointSubscribeMaxRetries;
-    }
-    g_last_chargepoint_subscribe_retry_ms = millis();
-    if (!g_root_counter_id_known) {
-        g_hierarchy_root_id_retries_left = kHierarchyRootIdMaxRetries;
-        g_last_hierarchy_root_id_retry_ms = millis();
+        uint8_t id = config::GetChargepointId(cfg, i);
+        char topic[48];
+        snprintf(topic, sizeof(topic), "openWB/simpleAPI/chargepoint/%u/#", id);
+        g_mqtt.subscribe(topic);
+        snprintf(topic, sizeof(topic), "openWB/chargepoint/%u/set/log", id);
+        g_mqtt.subscribe(topic);
+        snprintf(topic, sizeof(topic), "openWB/chargepoint/%u/set/charge_template", id);
+        g_mqtt.subscribe(topic);
     }
 }
-
-#ifdef ARDUINO_ESP32P4_DEV
-// The deferred half of Subscribe() — see its own comment for why. Called once from
-// Loop(), kDeferredSubscribeDelayMs after a successful connect.
-void DoDeferredGraphSubscribe() {
-    // Timing breadcrumb — see HandleHierarchyRootIdMessage's own.
-    char msg[48];
-    snprintf(msg, sizeof(msg), "deferred graph subscribe firing at %lums", static_cast<unsigned long>(millis()));
-    util::LogInfo(kTag, msg);
-    // "+" (one topic level), not a literal "alllivevaluesJson+" — MQTT wildcards only ever
-    // match a whole level between slashes, never a partial string within one; this matches
-    // every leaf topic openWB publishes directly under openWB/graph/ (alllivevaluesJson,
-    // alllivevaluesJson1..16, lastlivevaluesJson) — see HandleGraphMessage for how the
-    // ones this project doesn't want are filtered back out.
-    SubscribeTopic("openWB/graph/+");
-    g_graph_chunks_seen_mask = 0; // see Loop()'s retry — a fresh burst starts the count over
-    g_last_graph_chunk_retry_ms = millis();
-    // A reconnect drops every subscription; if a day was being viewed when that happened,
-    // its topic needs re-subscribing the same way the extra counters/consumers above do.
-    if (g_daily_log_subscribed_topic[0] != '\0') SubscribeTopic(g_daily_log_subscribed_topic);
-    // Real names for the graph legend's vehicle SoC lines (see AppState::SetVehicleName) —
-    // one subscription per possible ev{id}-soc slot rather than discovery-based like
-    // chargepoints, since the id range is already fixed by GraphSample::kMaxVehicles.
-    for (uint8_t i = 0; i < openwb::GraphSample::kMaxVehicles; ++i) {
-        char topic[32];
-        snprintf(topic, sizeof(topic), "openWB/vehicle/%u/name", i);
-        SubscribeTopic(topic);
-    }
-    g_last_vehicle_name_retry_ms = millis(); // this burst already just asked for all of them
-}
-#endif
 
 bool Connect() {
     const config::AppConfig& cfg = config::Store().Get();
@@ -1189,50 +801,27 @@ bool Connect() {
     g_mqtt.setServer(cfg.mqtt_host, cfg.mqtt_port);
     g_mqtt.setCallback(OnMessage);
     g_mqtt.setBufferSize(kMqttBufferSize);
-#ifdef ARDUINO_ESP32P4_DEV
-    g_mqtt.setStream(g_daily_log_sink); // see its own comment and OnMessage's SinkResetGuard
-#endif
     // PubSubClient's default socketTimeout is 15s; its own blocking read loop
     // (readByte's while(!available()) yield();) only cooperatively yields, which doesn't
     // reliably let CPU 0's idle task run under this project's 5s task watchdog
     // (CONFIG_ESP_TASK_WDT_TIMEOUT_S) — confirmed live: a slow-to-answer socket during
     // the post-connect subscribe burst tripped it and rebooted the device. 4s here still
     // leaves a watchdog-safe margin while giving connect()'s CONNACK read real broker
-    // latency slack; raised further once the connection is up, below.
+    // latency slack; tightened further to 2s below, just for the subscribe burst that
+    // actually crashed, once the connection is up.
     g_mqtt.setSocketTimeout(4);
-    // Must be set before connect() — goes into the CONNECT packet itself. Short on
-    // purpose: this board has a periodic full-link stall it doesn't survive (see
-    // README-OPENWB-PATCH.md), so detect it fast and let Loop()'s reconnect do the work.
-    g_mqtt.setKeepAlive(15);
 
-    // g_client_id (<=31 chars device_name + '-' + 8 hex chars + NUL) outlives this
-    // function — RequestDailyLog's command topic reuses it, same id every reconnect.
-    snprintf(g_client_id, sizeof(g_client_id), "%s-%08x", cfg.device_name,
+    char client_id[48]; // device_name (<=31 chars) + '-' + 8 hex chars + NUL
+    snprintf(client_id, sizeof(client_id), "%s-%08x", cfg.device_name,
               static_cast<unsigned>(ESP.getEfuseMac() & 0xFFFFFFFF));
 
     bool connected = cfg.mqtt_username[0] != '\0'
-                          ? g_mqtt.connect(g_client_id, cfg.mqtt_username, cfg.mqtt_password)
-                          : g_mqtt.connect(g_client_id);
+                          ? g_mqtt.connect(client_id, cfg.mqtt_username, cfg.mqtt_password)
+                          : g_mqtt.connect(client_id);
 
     if (connected) {
         util::LogInfo(kTag, "connected to broker");
-        g_last_message_ms = millis(); // see MillisSinceLastMessage
-        // Was tightened to 2s here, just for the post-connect subscribe burst that
-        // actually crashed (see above) — on the JC8012P4A1C's ESP-Hosted WiFi (SDIO link
-        // to a separate ESP32-C6, not this chip's own radio), that turned out tight
-        // enough to misread an ordinary momentary stall on the link as a dead connection,
-        // forcing a reconnect every ~40s even at idle (confirmed live via the debug log's
-        // repeated "connected to broker" lines) — and avoiding exactly that kind of
-        // reconnect-mid-transfer is why getDailyLog's reply (hundreds of KB, taking real
-        // time to arrive) was going through g_daily_log_sink's own Stream path instead of
-        // PubSubClient's small internal buffer in the first place; a timeout this tight
-        // defeated that by dropping the connection before the transfer ever finished. 2s
-        // was only ever a stand-in for the watchdog fix below, not a real deadline this
-        // link can actually meet — now that readByte's wait loop truly yields (delay(1),
-        // not yield() — see lib/pubsubclient's own README-OPENWB-PATCH.md) instead of
-        // starving the idle task, the watchdog no longer needs a tight timeout to avoid
-        // tripping, so this can give the link realistic slack instead.
-        g_mqtt.setSocketTimeout(8);
+        g_mqtt.setSocketTimeout(2);
         Subscribe();
     } else {
         util::LogWarn(kTag, "broker connect failed");
@@ -1263,104 +852,6 @@ void Loop() {
         Connect();
         return;
     }
-    uint32_t now_ms = millis();
-#ifdef ARDUINO_ESP32P4_DEV
-    // See Subscribe()'s own comment on why this is deferred rather than immediate. Same
-    // rollover-safe unsigned-subtraction idiom as every other retry/interval check in
-    // this function.
-    if (g_deferred_subscribe_pending && millis() - g_deferred_subscribe_armed_at_ms >= kDeferredSubscribeDelayMs) {
-        g_deferred_subscribe_pending = false;
-        DoDeferredGraphSubscribe();
-    }
-    // A vehicle name topic is retained, so a fresh SUBSCRIBE should always get it back —
-    // but this board's own weak RSSI means a subscribe burst right after a reconnect (see
-    // Subscribe()'s own vehicle-name loop) occasionally loses one, leaving that legend
-    // entry on its "Fahrzeug N" fallback indefinitely (reproduced live: names never
-    // self-recovered without a full reboot). Re-issuing the subscribe for whichever
-    // vehicles still have no name, every kVehicleNameRetryIntervalMs, is a cheap, safe way
-    // to self-heal that without touching the underlying link instability — MQTT redelivers
-    // a topic's retained message on every SUBSCRIBE, whether or not already subscribed.
-    // g_last_vehicle_name_retry_ms is also stamped by DoDeferredGraphSubscribe() itself
-    // (that burst just asked for all of them), so this doesn't immediately re-fire the
-    // moment g_deferred_subscribe_pending clears.
-    constexpr uint32_t kVehicleNameRetryIntervalMs = 30000;
-    if (!g_deferred_subscribe_pending && now_ms - g_last_vehicle_name_retry_ms >= kVehicleNameRetryIntervalMs) {
-        g_last_vehicle_name_retry_ms = now_ms;
-        for (uint8_t i = 0; i < openwb::GraphSample::kMaxVehicles; ++i) {
-            char name[24] = "";
-            state::State().GetVehicleName(i, name, sizeof(name));
-            if (name[0] != '\0') continue;
-            char topic[32];
-            snprintf(topic, sizeof(topic), "openWB/vehicle/%u/name", i);
-            SubscribeTopic(topic);
-        }
-    }
-
-    // Same loss mechanism as the vehicle-name retry above, but for the live graph's 16
-    // openWB/graph/alllivevaluesJsonN chunks — each potentially several KB, so a weak-RSSI
-    // burst right after connect is even more likely to drop one than it is a few-byte
-    // vehicle name. A dropped chunk just stays empty forever otherwise (nothing else ever
-    // re-publishes a SPECIFIC chunk on its own — see Subscribe()'s wildcard), which is
-    // exactly what reproduced live as "graph only shows ~10 minutes after a restart"
-    // instead of the full ~2h window. Re-issuing the whole openWB/graph/+ subscribe
-    // re-delivers every chunk's retained message, whether or not already subscribed, so it
-    // re-wins the race for whichever ones got lost. Unbounded, unlike the per-connection
-    // retries above: HandleGraphMessage sets a chunk's bit whether it carried real samples
-    // or graphing.sh's "-" not-populated-yet placeholder, so once all 16 are in this stops
-    // on its own — there's nothing here that can legitimately stay missing forever.
-    constexpr uint32_t kGraphChunkRetryIntervalMs = 30000;
-    constexpr uint16_t kAllGraphChunksSeenMask =
-        static_cast<uint16_t>((1u << state::AppState::kLiveGraphChunkCount) - 1);
-    // g_graph_chunks_seen_mask is only actually reset inside DoDeferredGraphSubscribe, not
-    // by Subscribe() itself on a reconnect — so right after a reconnect it can still hold a
-    // stale, incomplete snapshot from the connection that just dropped. Without this guard,
-    // that stale state could satisfy every condition below on the very next Loop() tick,
-    // firing the large openWB/graph/+ burst immediately instead of waiting the 5s this
-    // whole deferral exists to enforce.
-    if (!g_deferred_subscribe_pending && g_graph_chunks_seen_mask != kAllGraphChunksSeenMask &&
-        now_ms - g_last_graph_chunk_retry_ms >= kGraphChunkRetryIntervalMs) {
-        g_last_graph_chunk_retry_ms = now_ms;
-        SubscribeTopic("openWB/graph/+");
-    }
-#endif
-    // A chargepoint's simpleAPI/#, set/log, and set/charge_template subscribes (see
-    // SubscribeChargepointTopics, called from Subscribe()'s per-chargepoint loop) are three
-    // separate SUBSCRIBE packets sent back-to-back with no read of the socket in between —
-    // PubSubClient::subscribe() can silently fail to write one if the TCP send stalls, and
-    // nothing upstream retries or even logs it. Reproduced live: with two chargepoints
-    // configured, one never went valid for the rest of the session while the other worked
-    // fine, with no reconnect or error anywhere in the log. openWB republishes a
-    // chargepoint's retained state on every fresh SUBSCRIBE, so re-asking for whichever
-    // configured chargepoint hasn't gone valid yet, every
-    // kChargepointSubscribeRetryIntervalMs, self-heals this the same way as the vehicle-name
-    // retry above. Bounded per chargepoint, like the graph-chunk retry: a misconfigured id
-    // that doesn't exist on the openWB side would otherwise retry forever. Not under
-    // ARDUINO_ESP32P4_DEV — the lost-subscribe-packet mechanism isn't specific to this
-    // board's hosted WiFi, just more likely on it.
-    constexpr uint32_t kChargepointSubscribeRetryIntervalMs = 15000;
-    if (now_ms - g_last_chargepoint_subscribe_retry_ms >= kChargepointSubscribeRetryIntervalMs) {
-        g_last_chargepoint_subscribe_retry_ms = now_ms;
-        const config::AppConfig& cfg = config::Store().Get();
-        for (uint8_t i = 0; i < cfg.chargepoint_count && i < config::AppConfig::kMaxChargepoints; ++i) {
-            if (g_chargepoint_subscribe_retries_left[i] == 0) continue;
-            if (state::State().GetChargepointStatus(i).valid) continue;
-            --g_chargepoint_subscribe_retries_left[i];
-            SubscribeChargepointTopics(config::GetChargepointId(cfg, i));
-        }
-    }
-    // Same lost-subscribe-packet mechanism, but for the one topic almost everything else in
-    // this file depends on (chargepoint/counter/consumer discovery, home-consumption
-    // totals) — reproduced live sitting unknown for minutes on a stable connection while
-    // this board's weak RSSI kept dropping it. Every openWB install has a root counter, so
-    // unlike the chargepoint retry this isn't gated on config; it just stops once learned
-    // (g_root_counter_id_known never resets once true).
-    constexpr uint32_t kHierarchyRootIdRetryIntervalMs = 15000;
-    if (!g_root_counter_id_known && g_hierarchy_root_id_retries_left > 0 &&
-        now_ms - g_last_hierarchy_root_id_retry_ms >= kHierarchyRootIdRetryIntervalMs) {
-        g_last_hierarchy_root_id_retry_ms = now_ms;
-        --g_hierarchy_root_id_retries_left;
-        SubscribeTopic(kHierarchyRootIdTopic);
-    }
     // PubSubClient::loop() reads at most one queued MQTT packet per call (confirmed in
     // its source: `if (_client->available())`, not a `while`). The net task only calls
     // Loop() once per 50ms tick, so a burst of topics changing together (e.g. several
@@ -1368,25 +859,12 @@ void Loop() {
     // — seconds of real lag behind what the broker already has. Draining a bounded
     // batch per call catches up immediately; it's cheap when there's nothing queued,
     // since loop() just checks the keepalive timer and returns.
-    //
-    // vTaskDelay(1) between iterations — not just yield() — matters on the JC8012P4A1C:
-    // its openWB/graph/+ subscription (see Subscribe()) means a burst right after connect
-    // can include several multi-KB retained messages, each taking real time to read off
-    // the socket and JSON-parse, where every other board in this loop only ever sees tiny
-    // scalar payloads. 20 of those back-to-back with no yield starved CPU0's idle task
-    // past the watchdog timeout and rebooted the device (confirmed live). yield() alone
-    // doesn't fix it: FreeRTOS only lets it hand off to an equal-or-higher-priority task,
-    // and idle runs at the lowest priority there is, so it's never actually scheduled by
-    // a plain yield() here — an actual delay (even one tick) is what gives it a turn.
     for (uint8_t i = 0; i < kMaxMessagesPerLoop && g_mqtt.connected(); ++i) {
         g_mqtt.loop();
-        vTaskDelay(1);
     }
 }
 
 bool IsConnected() { return g_mqtt.connected(); }
-
-uint32_t MillisSinceLastMessage() { return millis() - g_last_message_ms; }
 
 void SetChargemode(uint8_t chargepoint_id, ChargeMode mode) {
     Publish(chargepoint_id, "chargemode", ChargeModeToApiValue(mode));
@@ -1486,36 +964,6 @@ HcFlag GetRootHomeConsumptionFlag() {
     UNLOCK(&g_extra_components_lock);
     return flag;
 }
-
-#ifdef ARDUINO_ESP32P4_DEV
-void RequestDailyLog(const char* date_yyyymmdd) {
-    char topic[48];
-    snprintf(topic, sizeof(topic), "openWB/log/daily/%s", date_yyyymmdd);
-    // Subscribed before publishing the command below, same ordering as quartz's own
-    // useDailyLog.ts — openWB answers with no retain flag, so a reply that lands before
-    // we're subscribed is simply gone.
-    if (strcmp(g_daily_log_subscribed_topic, topic) != 0) {
-        if (g_daily_log_subscribed_topic[0] != '\0') g_mqtt.unsubscribe(g_daily_log_subscribed_topic);
-        SubscribeTopic(topic);
-        strncpy(g_daily_log_subscribed_topic, topic, sizeof(g_daily_log_subscribed_topic) - 1);
-        g_daily_log_subscribed_topic[sizeof(g_daily_log_subscribed_topic) - 1] = '\0';
-    }
-
-    state::State().SetDayGraphRequested();
-
-    // openWB/command.py subscribes "openWB/command/#" and reads the connection id from
-    // the topic itself purely for its own error-toast bookkeeping — the reply above
-    // isn't addressed to it, so any stable id works; this project's own MQTT client id
-    // is as good as any.
-    char command_topic[100];
-    snprintf(command_topic, sizeof(command_topic), "openWB/set/command/%s/todo/getDailyLog", g_client_id);
-    char payload[72];
-    snprintf(payload, sizeof(payload), "{\"command\":\"getDailyLog\",\"data\":{\"date\":\"%s\"}}", date_yyyymmdd);
-    g_mqtt.publish(command_topic, payload, /*retained=*/false);
-}
-#else
-void RequestDailyLog(const char* /*date_yyyymmdd*/) {}
-#endif
 
 } // namespace mqtt
 } // namespace openwb

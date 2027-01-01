@@ -31,16 +31,4 @@ void JumpPagerTo(lv_obj_t* pager, uint32_t index);
 // tracked per-instance.
 bool RecentlyNavigated(uint32_t guard_ms);
 
-// Generic counterparts to the tileview-pager functions above, for a plain scrollable
-// object (e.g. a horizontally-scrolling card row) instead of an lv_tileview — share the
-// same RecentlyNavigated clock, since only one of a pager or a scroll row is ever alive
-// on screen at once.
-
-// LV_EVENT_SCROLL_BEGIN handler: counts a manual scroll (swipe) as navigation.
-void NoteScrollBeginAsNav(lv_event_t* e);
-
-// Scrolls `obj` into view without counting as "recently navigated" (see JumpPagerTo) —
-// for an automatic jump-to-activity, not a manual swipe.
-void ScrollIntoViewSuppressingNav(lv_obj_t* obj);
-
 } // namespace widgets

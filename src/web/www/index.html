@@ -247,18 +247,6 @@
           <option value="true">An</option>
           <option value="false">Aus</option>
         </select>
-        <label for="graph_consumption_below_zero">Verlaufs-Diagramm <button type="button" class="info-btn"
-          data-target="info-graph-below-zero" aria-label="Erklärung anzeigen">i</button></label>
-        <div class="info-box" id="info-graph-below-zero" hidden>
-          <p>Quellen oben, Verbrauch unten: Erzeugung und Netzbezug bleiben oberhalb der
-            Nulllinie, während Ladepunkte, Hausverbrauch, Verbraucher und (beim Laden) der
-            Speicher darunter gezeichnet werden — statt alle Linien oberhalb der
-            Nulllinie zu zeigen.</p>
-        </div>
-        <select id="graph_consumption_below_zero">
-          <option value="false">Alle Linien oberhalb</option>
-          <option value="true">Quellen oben, Verbrauch unten</option>
-        </select>
       </section>
     </div>
   </div>
@@ -267,7 +255,6 @@
     <button id="save-restart-btn">Speichern &amp; Neustart</button>
     <button class="secondary" id="reset-defaults-btn">Einstellungen zurücksetzen</button>
   </div>
-  <div id="save-restart-status" class="status-message"></div>
   <p class="actions-note"><small>Jede Änderung oben erfordert einen Neustart, um zu wirken. WLAN-Zugangsdaten
     und der PIN bleiben beim Zurücksetzen erhalten.</small></p>
 </main>

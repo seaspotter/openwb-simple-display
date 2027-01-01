@@ -121,14 +121,4 @@ bool RecentlyNavigated(uint32_t guard_ms) {
     return g_has_navigated && lv_tick_get() - g_last_nav_tick < guard_ms;
 }
 
-void NoteScrollBeginAsNav(lv_event_t* /*e*/) {
-    if (!g_suppress_nav_note) NoteNavigated();
-}
-
-void ScrollIntoViewSuppressingNav(lv_obj_t* obj) {
-    g_suppress_nav_note = true;
-    lv_obj_scroll_to_view(obj, LV_ANIM_ON);
-    g_suppress_nav_note = false;
-}
-
 } // namespace widgets

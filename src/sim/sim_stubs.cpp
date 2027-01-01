@@ -35,13 +35,6 @@ bool PollRawTouchPress(int32_t* /*out_x*/, int32_t* /*out_y*/) { return false; }
 void ApplyCalibrationOrAutoScale(const config::AppConfig& /*cfg*/) {}
 bool WasGt911RescaleDisabled() { return false; }
 
-#ifdef ARDUINO_ESP32P4_DEV
-// Same "no equivalent input source on a host build" reasoning as the touch stubs above —
-// only built for sim_screenshot_p4, which seeds its graph with fake data directly rather
-// than needing a live pinch/pan gesture.
-uint8_t PollTwoFingerContacts(int32_t* /*out_x*/, int32_t* /*out_y*/) { return 0; }
-#endif
-
 } // namespace board
 
 namespace net {
@@ -52,8 +45,6 @@ bool EnqueueCommand(const CommandRequest& request) {
         case CommandType::kSetChargemode: type_name = "setChargemode"; break;
         case CommandType::kSetChargecurrent: type_name = "setChargecurrent"; break;
         case CommandType::kSetChargepointLock: type_name = "setChargepointLock"; break;
-        case CommandType::kRequestDailyLog: type_name = "requestDailyLog"; break;
-        default: break;
     }
     std::printf("[sim] command: %s cp=%u\n", type_name, request.chargepoint_id);
     return true;
@@ -73,7 +64,7 @@ namespace ota {
 
 bool IsUpdateAvailable() { return false; }
 
-UpdateCheckResult CheckForUpdate(bool /*auto_triggered*/, void (*/*on_wait_tick*/)()) {
+UpdateCheckResult CheckForUpdate(bool /*auto_triggered*/) {
     UpdateCheckResult result;
     result.success = true;
     snprintf(result.current_version, sizeof(result.current_version), "0.0.0-sim");
@@ -82,14 +73,6 @@ UpdateCheckResult CheckForUpdate(bool /*auto_triggered*/, void (*/*on_wait_tick*
     std::printf("[sim] ota::CheckForUpdate() called (no-op in simulator)\n");
     return result;
 }
-
-void StartUpdateCheck() {
-    std::printf("[sim] ota::StartUpdateCheck() called (no-op in simulator)\n");
-}
-
-bool IsUpdateCheckInProgress() { return false; }
-
-UpdateCheckResult GetLastCheckResult() { return CheckForUpdate(false, nullptr); }
 
 InstallResult StartInstall(bool /*force*/) {
     InstallResult result;

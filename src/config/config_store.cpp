@@ -188,15 +188,6 @@ void ConfigStore::Migrate(AppConfig& loaded_config, uint8_t from_version) {
         loaded_config.seasonal_decorations_enabled = true;
     }
 
-    // v12's graph_consumption_below_zero landed in the one byte of trailing padding v11
-    // left behind (see kCurrentSchemaVersion's own comment) — same situation as v11's own
-    // fix above. Its default already happens to be false, matching the stale padding
-    // byte's observed value, but forcing it explicitly keeps this independent of that
-    // coincidence, same as every other migration here.
-    if (from_version < 12) {
-        loaded_config.graph_consumption_below_zero = false;
-    }
-
     loaded_config.schema_version = kCurrentSchemaVersion;
 }
 

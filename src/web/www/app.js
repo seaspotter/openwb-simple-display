@@ -64,22 +64,12 @@ async function loadConfig() {
   const needsChargepointPick = Boolean(cfg.mqtt_host) && (cfg.chargepoint_ids || []).length === 0;
   document.getElementById("chargepoint-setup-hint").hidden = !needsChargepointPick;
   document.getElementById("brightness_pct").value = cfg.brightness_pct;
-  // The P4 board's UI layout is landscape-only — 90/270 would ask for a portrait layout
-  // that doesn't exist, so they're removed rather than offered as settings that save fine
-  // but silently do nothing (see api_routes.cpp's board_landscape_only comment).
-  if (cfg.board_landscape_only) {
-    const rotationSelect = document.getElementById("rotation");
-    for (const option of Array.from(rotationSelect.options)) {
-      if (option.value === "90" || option.value === "270") option.remove();
-    }
-  }
   document.getElementById("rotation").value = String(cfg.rotation || 0);
   document.getElementById("screen_timeout_s").value = cfg.screen_timeout_s;
   document.getElementById("sleep_schedule_enabled").value = String(cfg.sleep_schedule_enabled);
   document.getElementById("sleep_start").value = toTimeInput(cfg.sleep_start_hour, cfg.sleep_start_min);
   document.getElementById("wake_start").value = toTimeInput(cfg.wake_start_hour, cfg.wake_start_min);
   document.getElementById("seasonal_decorations_enabled").value = String(cfg.seasonal_decorations_enabled);
-  document.getElementById("graph_consumption_below_zero").value = String(cfg.graph_consumption_below_zero);
   document.getElementById("dark_mode").value = String(cfg.dark_mode);
   document.getElementById("dark_mode_schedule").value = String(cfg.dark_mode_schedule);
   document.getElementById("schedule_light_start").value = toTimeInput(
@@ -405,7 +395,6 @@ function readSettingsForm() {
     ...parseTimeInput("sleep_start", "sleep_start_hour", "sleep_start_min"),
     ...parseTimeInput("wake_start", "wake_start_hour", "wake_start_min"),
     seasonal_decorations_enabled: document.getElementById("seasonal_decorations_enabled").value === "true",
-    graph_consumption_below_zero: document.getElementById("graph_consumption_below_zero").value === "true",
     dark_mode: document.getElementById("dark_mode").value === "true",
     dark_mode_schedule: parseInt(document.getElementById("dark_mode_schedule").value, 10),
     ...parseTimeInput("schedule_light_start", "schedule_light_start_hour", "schedule_light_start_min"),
@@ -430,10 +419,7 @@ async function waitForDeviceThenReload(statusElementId) {
   // (it reboots right after responding) — wait a beat before polling, or the first few
   // attempts would just hit the still-live old instance and return immediately.
   await new Promise((resolve) => setTimeout(resolve, 4000));
-  // Up to ~3 minutes total: a plain app restart is back in seconds, but a board whose
-  // WiFi needs longer to reassociate (observed on the P4's hosted-over-SDIO link) can
-  // still take over a minute just to answer its first request again.
-  for (let i = 0; i < 50; i++) {
+  for (let i = 0; i < 30; i++) {
     try {
       const res = await fetchWithTimeout("/api/info", 2000);
       if (res.ok) {
@@ -445,46 +431,10 @@ async function waitForDeviceThenReload(statusElementId) {
     }
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
-
-  // Falls back to a manual reload rather than leaving the page on its stale
-  // pre-restart state indefinitely — a toast alone (2.5s) could easily be missed during
-  // a wait this long, so a status element is required here, not optional.
-  if (statusEl) {
-    statusEl.textContent = "Gerät antwortet noch nicht. ";
-    const link = document.createElement("a");
-    link.href = "#";
-    link.textContent = "Jetzt neu laden";
-    link.addEventListener("click", (e) => {
-      e.preventDefault();
-      location.reload();
-    });
-    statusEl.appendChild(link);
-  } else {
-    showToast("Gerät antwortet noch nicht — Seite bei Bedarf manuell neu laden.");
-  }
+  setStatus("Gerät antwortet noch nicht — Seite bei Bedarf manuell neu laden.");
 }
 
 async function saveAndRestart(statusElementId) {
-  // currentRevision was captured once at page load and goes stale the longer the page
-  // sits open — the device bumps its own revision counter on its own (e.g. the on-device
-  // brightness slider's debounced auto-save), with nothing telling this tab. Blindly
-  // adopting the server's latest revision here would defeat the whole point of the check
-  // (it exists so a stale form can't silently overwrite a change made elsewhere); instead,
-  // detect the drift and reload the form — same recovery a manual page reload already
-  // gave, just automatic, with a clear reason instead of a bare 409. Only acts on a
-  // well-formed response: a 401 or an error body that still parses as JSON but has no
-  // numeric revision falls through to the save attempt below, whose own check (and 409
-  // handling) is the real safety net regardless of whether this probe worked.
-  try {
-    const freshCfg = await (await fetch("/api/config")).json();
-    if (typeof freshCfg.revision === "number" && freshCfg.revision !== currentRevision) {
-      await loadConfig();
-      showToast("Einstellungen wurden zwischenzeitlich an anderer Stelle geändert — bitte prüfen und erneut speichern.");
-      return;
-    }
-  } catch (e) {
-    // Network hiccup on the freshness probe — fall through to the save itself.
-  }
   const body = readSettingsForm();
   const renamed = body.device_name && body.device_name !== currentDeviceName;
   const res = await postJson("/api/config", body);
@@ -528,69 +478,23 @@ async function saveAndRestart(statusElementId) {
 
 let lastCheckHadUpdate = false;
 
-// The device hands the actual manifest fetch off to its own task and responds to
-// /api/ota/check immediately (see ota_manager.cpp's StartUpdateCheck) — running that
-// fetch inline on this request used to block the web server's own request-handling
-// task for up to a minute, which on the 10.1" board's known-lossy link was long enough
-// to trip that task's own watchdog and reboot the device before the check ever
-// finished. Poll /api/ota/check/progress instead, same pattern as the install poll below.
-let checkPollTimer = null;
-// Guards against a slow poll (fetchWithTimeout can itself take longer than the 1s
-// interval on this board's lossy link) overlapping the next tick — without this, two
-// in-flight polls could both land on the same finished result and each independently
-// call confirm()/installUpdate(), risking a double install start.
-let checkPollBusy = false;
-
-function stopCheckPoll() {
-  if (checkPollTimer !== null) {
-    clearInterval(checkPollTimer);
-    checkPollTimer = null;
-  }
-  checkPollBusy = false;
-}
-
 async function checkForUpdate() {
+  const res = await fetch("/api/ota/check", { method: "POST" });
+  const result = await res.json();
   const el = document.getElementById("ota-status");
-  el.textContent = "Prüfe…";
-  try {
-    const res = await fetch("/api/ota/check", { method: "POST" });
-    if (!res.ok) {
-      el.textContent = "Prüfung konnte nicht gestartet werden.";
-      return;
-    }
-  } catch {
-    el.textContent = "Prüfung fehlgeschlagen: Gerät nicht erreichbar.";
+  if (!result.success) {
+    el.textContent = `Prüfung fehlgeschlagen: ${result.message}`;
     return;
   }
-  stopCheckPoll();
-  checkPollTimer = setInterval(async () => {
-    if (checkPollBusy) return;
-    checkPollBusy = true;
-    try {
-      const res = await fetchWithTimeout("/api/ota/check/progress");
-      const progress = await res.json();
-      if (progress.in_progress) return;
-      stopCheckPoll();
-      if (!progress.success) {
-        el.textContent = `Prüfung fehlgeschlagen: ${progress.message}`;
-        return;
-      }
-      lastCheckHadUpdate = progress.update_available;
-      if (!progress.update_available) {
-        el.textContent = "Aktuell — kein Update verfügbar.";
-        return;
-      }
-      el.textContent = `Update verfügbar: ${progress.latest_version}`;
-      if (confirm(`Update verfügbar: ${progress.latest_version}. Jetzt installieren?`)) {
-        installUpdate();
-      }
-    } catch {
-      el.textContent = "Prüfung fehlgeschlagen: Gerät nicht erreichbar.";
-      stopCheckPoll();
-    } finally {
-      checkPollBusy = false;
-    }
-  }, 1000);
+  lastCheckHadUpdate = result.update_available;
+  if (!result.update_available) {
+    el.textContent = "Aktuell — kein Update verfügbar.";
+    return;
+  }
+  el.textContent = `Update verfügbar: ${result.latest_version}`;
+  if (confirm(`Update verfügbar: ${result.latest_version}. Jetzt installieren?`)) {
+    installUpdate();
+  }
 }
 
 // The device hands the actual download+flash off to its own task and responds to
@@ -714,7 +618,7 @@ async function calibrateTouch() {
   status.textContent = "Am Display: nacheinander auf die zwei angezeigten Punkte tippen.";
 }
 
-document.getElementById("save-restart-btn").addEventListener("click", () => saveAndRestart("save-restart-status"));
+document.getElementById("save-restart-btn").addEventListener("click", () => saveAndRestart());
 document.getElementById("reset-defaults-btn").addEventListener("click", resetSettingsToDefaults);
 document.getElementById("check-update-btn").addEventListener("click", checkForUpdate);
 document.getElementById("reset-wifi-btn").addEventListener("click", resetWifi);

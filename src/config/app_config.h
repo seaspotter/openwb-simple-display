@@ -33,11 +33,7 @@ namespace config {
 // padding, value unspecified" in that case, so a pre-v11 blob's padding byte (observed
 // as 0 in practice) silently overrode this field's struct default instead of leaving it
 // alone — confirmed on a real upgraded device before Migrate() grew this explicit fix.
-// v12: added graph_consumption_below_zero. Same padding situation as v11 (confirmed with
-// sizeof(AppConfig): still 504 bytes, one spare padding byte left after v11's bool used
-// the first one) — needs the same explicit Migrate() handling even though its own default
-// (false) happens to already match the stale padding byte's observed value.
-inline constexpr uint8_t kCurrentSchemaVersion = 12;
+inline constexpr uint8_t kCurrentSchemaVersion = 11;
 
 enum class DarkModeSchedule : uint8_t {
     kManual = 0,       // "Darstellung" dropdown is the only thing that sets dark_mode
@@ -164,13 +160,6 @@ struct AppConfig {
     // ui/widgets/christmas_decor.h. Only ever visible within util::GetAdventInfo's season
     // window regardless of this flag; this just lets it be turned off entirely.
     bool seasonal_decorations_enabled = true;
-
-    // Power-history graph layout: when true, consumption-side series (Ladepunkte,
-    // Hausverbrauch, Verbraucher, and Speicher while charging) draw below the zero line
-    // instead of above it, like quartz's own HistoryChart.vue "Quellen oben, Verbrauch
-    // unten" option — sources (PV, Netz-Bezug) always stay above zero either way. See
-    // widgets::SetPowerHistorySamples's own belowZero-style sign flip.
-    bool graph_consumption_below_zero = false;
 };
 
 // chargepoint_ids/chargepoint_ids_extra together hold up to kMaxChargepoints ids, split

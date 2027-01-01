@@ -16,79 +16,15 @@
     Version steht in der Weboberfläche.
   </p>
 
-  <section class="panel" id="v0-1-28">
-    <h2>0.1.28</h2>
+  <section class="panel" id="v0-2-0">
+    <h2>0.2.0</h2>
     <ul>
-      <li><strong>Behoben:</strong> Ein Tipp auf „Auf Update prüfen" konnte das
-        10,1″-Board bei einer kurzen WLAN-Störung komplett neu starten lassen, ohne
-        dass danach ein Ergebnis angezeigt wurde.</li>
-    </ul>
-  </section>
-
-  <section class="panel" id="v0-1-27">
-    <h2>0.1.27</h2>
-    <ul>
-      <li><strong>Neu:</strong> Das Leistungsverlauf-Diagramm füllt die Fläche unter
-        jeder Linie jetzt farbig aus; eine neue Einstellung legt fest, ob Quellen
-        oben und Verbrauch unten angezeigt werden.</li>
-      <li><strong>Behoben:</strong> In der Weboberfläche musste „Speichern &amp;
-        Neustart" manchmal zweimal angeklickt werden, bevor das Gerät wirklich neu
-        startete.</li>
-      <li><strong>Behoben:</strong> Beim 10,1″-Board konnte ein einzelner Ladepunkt
-        dauerhaft ohne Daten bleiben, wenn mehrere Ladepunkte direkt nacheinander
-        abonniert wurden.</li>
-      <li><strong>Behoben:</strong> Nach einer längeren WLAN-Unterbrechung konnte das
-        Leistungsverlauf-Diagramm dauerhaft lückenhaft bleiben, statt sich nach der
-        Wiederverbindung komplett zu füllen.</li>
-      <li><strong>Verbessert:</strong> Das 10,1″-Board erkennt jetzt eine bekannte
-        Aussetzer-Problematik seiner WLAN-Hardware selbstständig und startet sich bei
-        Bedarf automatisch neu, statt dauerhaft ohne Daten hängen zu bleiben.</li>
-    </ul>
-  </section>
-
-  <section class="panel" id="v0-1-26">
-    <h2>0.1.26</h2>
-    <ul>
-      <li><strong>Behoben:</strong> Beim 10,1″-Board konnten die Ladepunkt-Karten den
-        Bildschirm in voller Breite ausfüllen statt in fester Größe zu bleiben, wenn
-        weniger als drei Ladepunkte konfiguriert waren.</li>
-      <li><strong>Behoben:</strong> Die Touch-Erkennung des 10,1″-Boards konnte nach
-        einem Kaltstart vereinzelt ausbleiben, ohne sich von selbst zu erholen.</li>
-      <li><strong>Behoben:</strong> Fahrzeugnamen im Live-Diagramm blieben beim
-        10,1″-Board manchmal dauerhaft auf der Platzhalter-Anzeige („Fahrzeug 1" usw.)
-        hängen, wenn ihr Name bei einer WLAN-Wiederverbindung verloren ging.</li>
-      <li><strong>Verbessert:</strong> Nach „Speichern &amp; Neustart" in der
-        Weboberfläche lädt die Seite jetzt zuverlässiger automatisch neu, sobald das
-        Gerät wieder erreichbar ist.</li>
-    </ul>
-  </section>
-
-  <section class="panel" id="v0-1-25">
-    <h2>0.1.25</h2>
-    <ul>
-      <li><strong>Behoben:</strong> Die Browser-Installation für das 10,1″-Board
-        schlug fehl, obwohl sie als erfolgreich angezeigt wurde — das Gerät blieb
-        danach in einer Boot-Schleife hängen. Bereits laufende Geräte waren nicht
-        betroffen (normale Updates sind davon unberührt); nur eine komplett neue
-        Installation über die Webseite war betroffen.</li>
-    </ul>
-  </section>
-
-  <section class="panel" id="v0-1-24">
-    <h2>0.1.24</h2>
-    <ul>
-      <li><strong>Neu:</strong> Unterstützung für ein zweites, größeres Display: das
-        Guition JC8012P4A1C-I-W-Y (10,1″, ESP32-P4). Zeigt im Querformat zusätzlich
-        eine Energiefluss-Leiste, ein Live-Leistungsverlauf-Diagramm (Pinch-Zoom/Pan
-        per Zwei-Finger-Geste) und bis zu drei Ladepunkt-Karten nebeneinander — siehe
-        <a href="../anleitung/#querformat">Anleitung</a>.</li>
-      <li><strong>Neu:</strong> Firmware-Installation und -Updates im Browser
-        funktionieren jetzt für beide Boards — der Installer erkennt automatisch,
-        welches Board angeschlossen ist.</li>
-      <li><strong>Neu:</strong> Das 10,1″-Board lässt sich jetzt auch 180° gedreht
-        montieren (z.&nbsp;B. Kabelaustritt auf der anderen Seite) — die Ausrichtung
-        in den Einstellungen bietet dafür nur noch die beiden auf diesem Board
-        sinnvollen Optionen an.</li>
+      <li><strong>Entfernt:</strong> Unterstützung für das Guition JC8012P4A1C (10,1")
+        wurde aus diesem Release entfernt — die WLAN-Anbindung über den ESP32-C6
+        (ESP-Hosted) erwies sich im Dauerbetrieb als nicht zuverlässig genug. Diese
+        Version basiert technisch auf 0.1.23, der letzten rein auf das ESP32-S3-Board
+        ausgelegten Version. Die Arbeit am JC8012P4A1C wird in einem separaten
+        Entwicklungszweig fortgesetzt.</li>
     </ul>
   </section>
 

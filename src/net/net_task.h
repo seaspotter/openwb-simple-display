@@ -24,7 +24,6 @@ enum class CommandType {
     kSetPvLimitSoc,
     kSetPvLimitAmount,
     kSetMaxPriceEco,
-    kRequestDailyLog, // JC8012P4A1C-only — see openwb::mqtt::RequestDailyLog
 };
 
 struct CommandRequest {
@@ -35,7 +34,6 @@ struct CommandRequest {
     bool locked;             // kSetChargepointLock
     char limit_type[8];      // kSetInstantLimitType, kSetPvLimitType: "none"|"soc"|"amount"
     float value;             // kSet*LimitSoc/Amount (percent/kWh), kSetMaxPriceEco (ct)
-    char date_yyyymmdd[9];   // kRequestDailyLog
 };
 
 // Non-blocking; false if the internal queue is full.

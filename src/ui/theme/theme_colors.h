@@ -67,50 +67,7 @@ inline const Palette kDarkPalette = {
     .consumer = lv_color_make(0xa7, 0x8b, 0xfa),
 };
 
-// The JC8012P4A1C's "New Panel" LCD cell renders visibly cooler/bluer than the
-// 4848S040C's ST7701S panel for the exact same RGB565 values (confirmed side-by-side on
-// real hardware, same values, same lighting) — this is the panel's own white point, not a
-// color bug, so it's compensated here with a P4-only warmed light palette (semantic
-// energy-flow colors untouched; only the neutral bg/panel/border/text/muted tones that
-// read as "white"/"gray" are shifted). Starting values, tuned by eye without a color
-// meter — expect another pass or two on real hardware to dial in.
-//
-// Gated separately from ARDUINO_ESP32P4_DEV (which this file still uses below, same as
-// every other P4-only feature) because this correction is specific to one physical
-// panel's optical properties, not to the chip/layout — a desktop-rendered screenshot of
-// this board (sim_screenshot_p4) has no blue cast to compensate for, so applying it there
-// just looks like an unexplained amber tint (confirmed: it does). Only the real P4
-// firmware env defines OPENWB_P4_WARM_PALETTE.
-#ifdef OPENWB_P4_WARM_PALETTE
-inline const Palette kLightPaletteP4 = {
-    .bg = lv_color_make(0xeb, 0xd3, 0x9e),
-    .panel = lv_color_make(0xff, 0xe2, 0xaa),
-    .border = lv_color_make(0xed, 0xd6, 0xa4),
-    .text = lv_color_make(0x1d, 0x16, 0x08),
-    .muted = lv_color_make(0x7f, 0x65, 0x40),
-    // Darkened and shifted further toward cyan-blue (hue ~214° vs the shared 0x2563eb's
-    // ~221°) — still too bright/vivid on this panel even after the first dimming pass, and
-    // at the old hue it also read as near-indistinguishable from consumer's violet below.
-    // Lower luminance here plus a lighter, more magenta-shifted consumer gives both a hue
-    // *and* a brightness cue apart, instead of relying on hue alone.
-    .accent = lv_color_make(0x1e, 0x50, 0x91),
-    .warning = lv_color_make(0xea, 0x58, 0x0c),
-    .error = lv_color_make(0xe1, 0x1d, 0x48),
-    .pv = lv_color_make(0x1f, 0x9d, 0x55),
-    .grid = lv_color_make(0xdc, 0x26, 0x26),
-    .chargepoint = lv_color_make(0x1e, 0x50, 0x91),
-    .battery = lv_color_make(0xea, 0xb3, 0x08),
-    .car = lv_color_make(0x0d, 0x94, 0x88),
-    // Shifted toward magenta (hue ~281° vs the shared 0x7c3aed's ~262°) and lightened, so
-    // it's clearly apart from accent/chargepoint above in both hue and brightness.
-    .consumer = lv_color_make(0x96, 0x28, 0xc8),
-};
-#endif
-
 inline const Palette& Colors(bool dark_mode) {
-#ifdef OPENWB_P4_WARM_PALETTE
-    if (!dark_mode) return kLightPaletteP4;
-#endif
     return dark_mode ? kDarkPalette : kLightPalette;
 }
 
