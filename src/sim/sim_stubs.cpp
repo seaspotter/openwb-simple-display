@@ -83,6 +83,14 @@ UpdateCheckResult CheckForUpdate(bool /*auto_triggered*/, void (*/*on_wait_tick*
     return result;
 }
 
+void StartUpdateCheck() {
+    std::printf("[sim] ota::StartUpdateCheck() called (no-op in simulator)\n");
+}
+
+bool IsUpdateCheckInProgress() { return false; }
+
+UpdateCheckResult GetLastCheckResult() { return CheckForUpdate(false, nullptr); }
+
 InstallResult StartInstall(bool /*force*/) {
     InstallResult result;
     snprintf(result.reason, sizeof(result.reason), "nicht unterstützt im Simulator");

@@ -17,10 +17,28 @@ struct UpdateCheckResult {
 // task) while waiting on the fetch — only safe to pass something that touches
 // single-task-owned state belonging to that same caller (e.g. net_task.cpp passing
 // openwb::mqtt::Loop, since net_task is MQTT's sole owner); leave null otherwise.
+//
+// Blocks the calling task for the whole fetch (up to ~1 minute on a slow link) — fine
+// from net_task's own thread, but never call this directly from a web-server request
+// handler: reproduced live, that trapped the AsyncTCP library's own request-handling
+// task long enough that its own watchdog subscription rebooted the whole device before
+// the check ever finished. See StartUpdateCheck() for the handler-safe equivalent.
 UpdateCheckResult CheckForUpdate(bool auto_triggered, void (*on_wait_tick)() = nullptr);
 
 // Result of the most recent CheckForUpdate() call, or false if none has run yet.
 bool IsUpdateAvailable();
+
+// Hands a manual (auto_triggered=false) CheckForUpdate() off to its own task, the same
+// way StartInstall() already does for the download+flash — a no-op if one is already
+// running. Call this, not CheckForUpdate() directly, from any web-server request
+// handler; poll IsUpdateCheckInProgress()/GetLastCheckResult() for the outcome.
+void StartUpdateCheck();
+
+bool IsUpdateCheckInProgress();
+
+// Result of the check kicked off by the most recent StartUpdateCheck() call. success is
+// false (with an empty message) while one is still running, or before the first one.
+UpdateCheckResult GetLastCheckResult();
 
 struct InstallResult {
     // true once the download+flash has been handed off to its own task — NOT that the

@@ -884,15 +884,25 @@ void HandleGetDebugLog(AsyncWebServerRequest* request) {
 
 void HandleOtaCheck(AsyncWebServerRequest* request) {
     if (!CheckAuth(request)) return;
-    ota::UpdateCheckResult result = ota::CheckForUpdate(/*auto_triggered=*/false);
+    ota::StartUpdateCheck();
 
     JsonDocument doc;
-    doc["success"] = result.success;
-    doc["update_available"] = result.update_available;
-    doc["current_version"] = result.current_version;
-    doc["latest_version"] = result.latest_version;
-    doc["message"] = result.message;
+    doc["started"] = true;
+    SendJson(request, doc);
+}
 
+void HandleOtaCheckProgress(AsyncWebServerRequest* request) {
+    if (!CheckAuth(request)) return;
+    JsonDocument doc;
+    doc["in_progress"] = ota::IsUpdateCheckInProgress();
+    if (!doc["in_progress"].as<bool>()) {
+        ota::UpdateCheckResult result = ota::GetLastCheckResult();
+        doc["success"] = result.success;
+        doc["update_available"] = result.update_available;
+        doc["current_version"] = result.current_version;
+        doc["latest_version"] = result.latest_version;
+        doc["message"] = result.message;
+    }
     SendJson(request, doc);
 }
 
@@ -930,6 +940,7 @@ void RegisterApiRoutes(AsyncWebServer& server) {
     server.on(AsyncURIMatcher::exact("/api/debug"), HTTP_GET, HandleGetDebug);
     server.on("/api/debug/log", HTTP_GET, HandleGetDebugLog);
     server.on("/api/ota/check", HTTP_POST, HandleOtaCheck);
+    server.on("/api/ota/check/progress", HTTP_GET, HandleOtaCheckProgress);
     server.on("/api/ota/start", HTTP_POST, HandleOtaStart);
     server.on("/api/ota/progress", HTTP_GET, HandleOtaProgress);
     server.on("/api/mqtt/discover", HTTP_POST, HandleMqttDiscoverStart);
