@@ -2,6 +2,7 @@
 
 #include <lvgl.h>
 
+#include "board/gt911_auto_scale.h"
 #include "board/touch_driver.h"
 #include "config/config_store.h"
 #include "screen_ota_progress.h"

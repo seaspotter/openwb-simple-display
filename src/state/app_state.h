@@ -109,50 +109,6 @@ public:
     // Copies up to min(count, max_count) entries into `out`; returns how many were copied.
     uint8_t GetDiscoveredChargepoints(openwb::DiscoveredChargepoint* out, uint8_t max_count) const;
 
-#ifdef ARDUINO_ESP32P4_DEV
-    // JC8012P4A1C-only power-history graph (screen_status.cpp's landscape layout) — the
-    // fixed-size buffers below cost real RAM (~21KB) the ESP32-S3 board would never use,
-    // so unlike every other landscape-only feature in this codebase (which is plain
-    // runtime-gated, same binary either way), this one is compiled out entirely on that
-    // board. See openwb_mqtt.cpp/openwb_graph_parse.h for where the data comes from.
-    static constexpr uint16_t kLiveGraphChunkCount = 16;
-    static constexpr uint16_t kLiveGraphChunkSize = 50; // matches openWB's own graphing.sh
-    static constexpr uint16_t kLiveGraphCapacity = kLiveGraphChunkCount * kLiveGraphChunkSize;
-    static constexpr uint16_t kDayGraphCapacity = 288; // a full day at openWB's 5-minute cadence
-
-    // Replaces one chunk's worth of samples wholesale (chunk_index 0..kLiveGraphChunkCount-1,
-    // oldest chunk first) — matches how openWB itself republishes each
-    // openWB/graph/alllivevaluesJsonN topic as a full replace, not an incremental append.
-    // count 0 marks the chunk as currently empty (the "-" placeholder for "not populated
-    // yet"), which GetLiveGraphSamples then skips.
-    void SetLiveGraphChunk(uint8_t chunk_index, const openwb::GraphSample* samples, uint8_t count);
-    // Compacts all populated chunks into one oldest-to-newest run, skipping gaps. Returns
-    // how many were copied (<= kLiveGraphCapacity).
-    uint16_t GetLiveGraphSamples(openwb::GraphSample* out, uint16_t max_count) const;
-
-    // Marks a getDailyLog request as in flight — IsDayGraphLoading() until
-    // SetDayGraphSamples answers. No request/response correlation beyond that single-
-    // in-flight assumption (see openwb_mqtt.cpp::RequestDailyLog) — the caller is
-    // expected to track which date it asked for itself, same as it decides when to ask.
-    void SetDayGraphRequested();
-    // Whole-day replace, once the reply to a request arrives.
-    void SetDayGraphSamples(const char* date_yyyymmdd, const openwb::GraphSample* samples, uint16_t count);
-    uint16_t GetDayGraphSamples(openwb::GraphSample* out, uint16_t max_count) const;
-    bool IsDayGraphLoading() const;
-    // The date GetDayGraphSamples' current contents actually belong to ("" until the
-    // first reply ever arrives) — lets the UI tell "showing today" from "showing
-    // yesterday" without keeping its own separate copy of this.
-    void GetDayGraphDate(char* out, size_t out_size) const;
-
-    // Real vehicle names ("openWB/vehicle/{id}/name", retained) for the graph legend —
-    // without this it falls back to generic "Fahrzeug N" labels. id matches the ev{id}-soc
-    // index used throughout GraphSample/openwb_graph_parse.h directly (both are openWB's
-    // own 0-based vehicle id).
-    void SetVehicleName(uint8_t id, const char* name);
-    // "" if never received for this id.
-    void GetVehicleName(uint8_t id, char* out, size_t out_size) const;
-#endif
-
 private:
 #ifdef UNIT_TEST
     mutable PortMux lock_ = 0;
@@ -178,18 +134,6 @@ private:
 
     openwb::DiscoveredChargepoint discovered_chargepoints_[kMaxDiscoveredChargepoints]{};
     uint8_t discovered_chargepoint_count_ = 0;
-
-#ifdef ARDUINO_ESP32P4_DEV
-    openwb::GraphSample live_graph_[kLiveGraphCapacity]{};
-    uint8_t live_graph_chunk_filled_[kLiveGraphChunkCount]{}; // how many of each chunk's 50 slots are real
-
-    openwb::GraphSample day_graph_[kDayGraphCapacity]{};
-    uint16_t day_graph_count_ = 0;
-    char day_graph_date_[9] = ""; // "YYYYMMDD" the buffer above actually holds, "" until the first reply
-    bool day_graph_loading_ = false;
-
-    char vehicle_names_[openwb::GraphSample::kMaxVehicles][24]{};
-#endif
 };
 
 // Process-wide instance, shared by the net task and the UI task.

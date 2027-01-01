@@ -449,9 +449,6 @@ void ShowSettingsPopup(ChargepointCardWidgets* widgets) {
     lv_obj_t* title = lv_msgbox_add_title(mbox, ModeTitle(widgets->current_mode));
     theme::ApplyMsgboxFont(title);
     lv_msgbox_add_close_button(mbox);
-    // After the header exists, not right after create() — StyleMsgbox restyles it too,
-    // and it's only created lazily by add_title()/add_close_button() above.
-    theme::StyleMsgbox(mbox);
     lv_obj_t* content = lv_msgbox_get_content(mbox);
     // Scrollable by default, unlike every other container in this file — with the
     // display's low touch-scroll threshold (LV_INDEV_DEF_SCROLL_LIMIT), the buttonmatrix
@@ -508,28 +505,16 @@ void DebugOpenSettingsPopup(lv_obj_t* card) {
     if (widgets != nullptr) ShowSettingsPopup(widgets);
 }
 
-lv_obj_t* CreateChargepointCard(lv_obj_t* parent, uint8_t chargepoint_id, bool compact) {
+lv_obj_t* CreateChargepointCard(lv_obj_t* parent, uint8_t chargepoint_id) {
     const theme::Palette& colors = theme::Colors(config::Store().Get().dark_mode);
 
     lv_obj_t* card = lv_obj_create(parent);
     lv_obj_add_style(card, theme::PanelStyle(), LV_PART_MAIN);
-    lv_obj_set_size(card, lv_pct(100), compact ? LV_SIZE_CONTENT : lv_pct(100));
-    // The card is meant to be a fixed-size panel, never a scrollable one — among other
-    // things, scrolling would drag AddCardBackgroundDecor's watermark along with it
-    // instead of leaving it looking like a fixed background.
-    lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(card, lv_pct(100), lv_pct(100));
     lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-    if (compact) {
-        // Centers the card's rows as a group when the card is taller than their combined
-        // content height (e.g. the much taller JC8012P4A1C panel) instead of bunching them
-        // at the top with dead space below. The non-compact card (lv_pct(100) tall, used by
-        // the original portrait single-card/pager layout) keeps the default top-packed
-        // alignment so this doesn't change that board's established look.
-        lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    }
-    lv_obj_set_style_pad_all(card, 10, LV_PART_MAIN);
-    lv_obj_set_style_pad_top(card, 6, LV_PART_MAIN);
-    lv_obj_set_style_pad_row(card, 8, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(card, 16, LV_PART_MAIN);
+    lv_obj_set_style_pad_top(card, 10, LV_PART_MAIN);
+    lv_obj_set_style_pad_row(card, 10, LV_PART_MAIN);
 
     auto* widgets = new ChargepointCardWidgets{};
     widgets->chargepoint_id = chargepoint_id;
@@ -592,10 +577,10 @@ lv_obj_t* CreateChargepointCard(lv_obj_t* parent, uint8_t chargepoint_id, bool c
     lv_obj_set_style_bg_color(status_box, colors.accent, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(status_box, static_cast<lv_opa_t>(28), LV_PART_MAIN);
     lv_obj_set_style_pad_hor(status_box, 12, LV_PART_MAIN);
-    lv_obj_set_style_pad_ver(status_box, 10, LV_PART_MAIN);
+    lv_obj_set_style_pad_ver(status_box, 16, LV_PART_MAIN);
     lv_obj_set_size(status_box, lv_pct(100), LV_SIZE_CONTENT);
-    // Reserves ~2 lines up front so the layout doesn't jump when a longer message arrives.
-    lv_obj_set_style_min_height(status_box, 85, LV_PART_MAIN);
+    // Reserves ~3 lines up front so the layout doesn't jump when a longer message arrives.
+    lv_obj_set_style_min_height(status_box, 90, LV_PART_MAIN);
     lv_obj_remove_flag(status_box, LV_OBJ_FLAG_SCROLLABLE);
 
     widgets->status_box_label = lv_label_create(status_box);
@@ -691,14 +676,7 @@ lv_obj_t* CreateChargepointCard(lv_obj_t* parent, uint8_t chargepoint_id, bool c
     lv_obj_set_style_text_font(widgets->stat_goal_label, &font_sans_14, LV_PART_MAIN);
     lv_label_set_text(widgets->stat_goal_label, "-");
 
-    // Skipped in compact mode (the JC8012P4A1C's landscape layout): on that board these
-    // recolored background images never actually render — confirmed correctly positioned
-    // via a one-off diagnostic, and a forced-second-redraw fix (in case of a framebuffer-
-    // timing issue, since this board alternates between two DSI framebuffers) made no
-    // difference either — so whatever's wrong is deeper than this call site.
-    // AddLichterketteBackground (a different, non-image-based technique) still works fine
-    // there. Revisit root cause separately.
-    if (!compact) widgets::AddCardBackgroundDecor(card, status_box);
+    widgets::AddCardBackgroundDecor(card, status_box);
 
     return card;
 }

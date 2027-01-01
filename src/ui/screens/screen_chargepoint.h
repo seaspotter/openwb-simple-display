@@ -9,10 +9,7 @@
 
 namespace screens {
 
-// compact: card is only as tall as its own content (for the landscape layout's
-// side-by-side row) instead of lv_pct(100) tall (for the portrait layout's single full
-// card/pager tile, which fills its parent and relies on the caller's own flex_grow).
-lv_obj_t* CreateChargepointCard(lv_obj_t* parent, uint8_t chargepoint_id, bool compact = false);
+lv_obj_t* CreateChargepointCard(lv_obj_t* parent, uint8_t chargepoint_id);
 void RefreshChargepointCard(lv_obj_t* card, const openwb::ChargepointStatus& status);
 
 // Attaches `cb` (LV_EVENT_CLICKED) to a tap on `card`'s name/icon — the multi-chargepoint

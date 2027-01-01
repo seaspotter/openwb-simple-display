@@ -32,9 +32,7 @@ struct Gt911AutoScale {
 // Returns {1.0, 1.0} (identity) if no correction is needed or possible.
 Gt911AutoScale DetectGt911AutoScale();
 
-// board::ApplyCalibrationOrAutoScale() (declared in touch_driver.h, since shared code
-// calls it through that board-agnostic header) is implemented in gt911_auto_scale.cpp:
-// applies cfg's saved manual calibration if it has one (touch_calibrated) AND it was
+// Applies cfg's saved manual calibration if it has one (touch_calibrated) AND it was
 // fitted against the same coordinate space this unit is currently in
 // (touch_calibrated_rescale_disabled == WasGt911RescaleDisabled()) — a fit whose space
 // has since changed (e.g. a firmware update that newly disabled a rescale which was
@@ -48,5 +46,6 @@ Gt911AutoScale DetectGt911AutoScale();
 // was actually active before it started, instead of unconditionally re-applying
 // touch_scale_*/touch_offset_* (which are meaningless identity defaults on a device
 // that's never run the wizard).
+void ApplyCalibrationOrAutoScale(const config::AppConfig& cfg);
 
 } // namespace board

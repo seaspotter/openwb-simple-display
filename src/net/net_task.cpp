@@ -88,9 +88,6 @@ state::CommandResult ExecuteCommand(const CommandRequest& req) {
         case CommandType::kSetMaxPriceEco:
             openwb::mqtt::SetMaxPriceEcoCt(req.chargepoint_id, req.value);
             break;
-        case CommandType::kRequestDailyLog:
-            openwb::mqtt::RequestDailyLog(req.date_yyyymmdd);
-            break;
     }
     result.success = true;
     return result;
@@ -98,35 +95,6 @@ state::CommandResult ExecuteCommand(const CommandRequest& req) {
 
 void NetTask(void* /*param*/) {
     net::Provision(); // blocks until provisioned on first boot
-#ifdef ARDUINO_ESP32P4_DEV
-    // Investigating this board's weak link (RSSI measured ~8dB worse than the
-    // 4848S040C's native radio, same spot, same AP — see openwb_mqtt.cpp's Connect()
-    // comment on the MQTT reconnect storms that RSSI drives) — esp_wifi_set_max_tx_power
-    // is one of the calls esp_wifi_remote transparently proxies to the ESP32-C6 over
-    // ESP-Hosted (WiFiGenericClass::setTxPower calls it directly; no board-specific RPC
-    // needed here). Request the C6's own maximum rather than trust whatever its default
-    // happens to be. Note this only affects our *transmit* power (uplink) — it cannot
-    // improve the RSSI we measure, which is how well we hear the AP (downlink, governed
-    // by the AP's own TX power and the C6's antenna/receiver) — but weak uplink ACKs
-    // reaching the AP could independently be contributing to the same drops, so it's
-    // worth ruling out even though it won't move the RSSI number itself.
-    //
-    // Tried moving this (and setSleep below) to before Provision()'s first connection
-    // attempt, hoping to speed up that slowest/least-reliable connect too — reproduced
-    // live that doing so broke autoConnect() outright ("AutoConnect: FAILED for 5520 ms",
-    // falling back to the setup portal) instead of just speeding it up. Left here, after
-    // Provision() returns, where it's proven stable all along.
-    WiFi.setTxPower(WIFI_POWER_19_5dBm);
-
-    // Modem-sleep power save (the default) lets the C6 doze its radio between DTIM
-    // beacons and only wake to drain buffered frames — on a plain WiFi radio that's a
-    // few tens of ms of added latency, but relayed over ESP-Hosted's SDIO link to the P4
-    // it stacks with that link's own scheduling jitter, plausibly turning what would be a
-    // brief stall into the multi-second command round-trips observed (chargemode taps
-    // taking 8-10s to show an effect). This doesn't change RSSI/range, only how promptly
-    // the radio is listening — worth it here since this board is always mains-powered.
-    WiFi.setSleep(false);
-#endif
     state::State().SetIpAddress(WiFi.localIP().toString().c_str());
     state::State().SetNetworkReady(true); // tells the UI task to leave the boot screen
 
@@ -171,17 +139,6 @@ void NetTask(void* /*param*/) {
 
         // The UI task can't call openwb::mqtt::IsConnected() directly (ESP-only).
         state::State().SetMqttConnected(openwb::mqtt::IsConnected());
-
-#ifdef ARDUINO_ESP32P4_DEV
-        // Confirmed upstream ESP-Hosted bug (espressif/esp-hosted-mcu#197 and related): the
-        // SDIO transport can wedge while the socket still reports connected, with no API to
-        // detect that from here — a reboot is the only thing reporters confirm clears it.
-        constexpr uint32_t kLinkWedgeRestartMs = 90000;
-        if (openwb::mqtt::IsConnected() && openwb::mqtt::MillisSinceLastMessage() > kLinkWedgeRestartMs) {
-            util::LogError(kTag, "link wedge watchdog: no MQTT data in 90s, restarting");
-            ESP.restart();
-        }
-#endif
 
         // Confirms the boot is healthy, cancelling the bootloader's pending rollback —
         // gated on more than just "MQTT connected" (see kMinUptimeBeforeMarkValidMs's own
