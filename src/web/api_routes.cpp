@@ -107,17 +107,24 @@ void SendJson(AsyncWebServerRequest* request, JsonDocument& doc) {
 }
 
 void WriteChargepointJson(JsonObject obj, const openwb::ChargepointStatus& cp) {
+    // cp is a const&, so e.g. cp.name has type "const char[48]" — ArduinoJson's
+    // StringAdapter treats that exactly like a string-literal token and links a
+    // non-owning pointer instead of copying (confirmed against its actual source: this
+    // triggers purely on the array's const-qualification, not on whether the variable is
+    // a literal). Both call sites pass a temporary/loop-local that's gone once this
+    // function returns, so without the cast to const char* — which selects a different,
+    // always-copying StringAdapter — the JSON ends up holding dangling pointers.
     obj["id"] = cp.id;
-    obj["name"] = cp.name;
+    obj["name"] = static_cast<const char*>(cp.name);
     obj["valid"] = cp.valid;
     obj["power_w"] = cp.power_w;
     obj["plugged"] = cp.plugged;
     obj["charging"] = cp.charging;
-    obj["state_str"] = cp.state_str;
-    obj["fault_str"] = cp.fault_str;
-    obj["chargemode"] = cp.chargemode;
+    obj["state_str"] = static_cast<const char*>(cp.state_str);
+    obj["fault_str"] = static_cast<const char*>(cp.fault_str);
+    obj["chargemode"] = static_cast<const char*>(cp.chargemode);
     obj["soc_percent"] = cp.soc_percent;
-    obj["connected_vehicle_name"] = cp.connected_vehicle_name;
+    obj["connected_vehicle_name"] = static_cast<const char*>(cp.connected_vehicle_name);
     obj["phases_in_use"] = cp.phases_in_use;
     obj["evse_current_a"] = cp.evse_current_a;
     obj["energy_charged_wh"] = cp.energy_charged_wh;
