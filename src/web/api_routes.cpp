@@ -107,23 +107,17 @@ void SendJson(AsyncWebServerRequest* request, JsonDocument& doc) {
 }
 
 void WriteChargepointJson(JsonObject obj, const openwb::ChargepointStatus& cp) {
-    // The char[]-typed fields below are cast to const char* on purpose: ArduinoJson picks
-    // a different StringAdapter for a named char[N] array than for a const char*, and the
-    // array overload stores a non-owning "linked" pointer instead of copying. Both call
-    // sites of this function pass a ChargepointStatus temporary/loop-local that doesn't
-    // outlive the eventual serializeJson() — without the cast, the JSON ends up holding
-    // dangling pointers, which surfaced as wrong/duplicated chargepoint names.
     obj["id"] = cp.id;
-    obj["name"] = static_cast<const char*>(cp.name);
+    obj["name"] = cp.name;
     obj["valid"] = cp.valid;
     obj["power_w"] = cp.power_w;
     obj["plugged"] = cp.plugged;
     obj["charging"] = cp.charging;
-    obj["state_str"] = static_cast<const char*>(cp.state_str);
-    obj["fault_str"] = static_cast<const char*>(cp.fault_str);
-    obj["chargemode"] = static_cast<const char*>(cp.chargemode);
+    obj["state_str"] = cp.state_str;
+    obj["fault_str"] = cp.fault_str;
+    obj["chargemode"] = cp.chargemode;
     obj["soc_percent"] = cp.soc_percent;
-    obj["connected_vehicle_name"] = static_cast<const char*>(cp.connected_vehicle_name);
+    obj["connected_vehicle_name"] = cp.connected_vehicle_name;
     obj["phases_in_use"] = cp.phases_in_use;
     obj["evse_current_a"] = cp.evse_current_a;
     obj["energy_charged_wh"] = cp.energy_charged_wh;
@@ -439,10 +433,7 @@ void HandleMqttDiscoverProgress(AsyncWebServerRequest* request) {
     for (uint8_t i = 0; i < count; ++i) {
         net::DiscoveredBroker broker = net::GetDiscoveredBroker(i);
         JsonObject obj = found.add<JsonObject>();
-        // Cast needed for the same reason as WriteChargepointJson's own comment: `broker`
-        // is loop-local and gone before this function's final SendJson() runs, so the
-        // char[]-array overload's non-owning "linked" pointer would otherwise dangle.
-        obj["host"] = static_cast<const char*>(broker.host);
+        obj["host"] = broker.host;
         obj["port"] = broker.port;
     }
     SendJson(request, doc);
@@ -899,14 +890,9 @@ void HandleOtaCheckProgress(AsyncWebServerRequest* request) {
         ota::UpdateCheckResult result = ota::GetLastCheckResult();
         doc["success"] = result.success;
         doc["update_available"] = result.update_available;
-        // Cast to const char*, not the named char[N] fields directly — see
-        // WriteChargepointJson's own comment on this exact pitfall. result goes out of
-        // scope at this block's closing brace, before SendJson() below ever serializes
-        // it, so the array overload's non-owning "linked" pointer would already be
-        // dangling by then (reproduced live: the web UI showed "...: undefined").
-        doc["current_version"] = static_cast<const char*>(result.current_version);
-        doc["latest_version"] = static_cast<const char*>(result.latest_version);
-        doc["message"] = static_cast<const char*>(result.message);
+        doc["current_version"] = result.current_version;
+        doc["latest_version"] = result.latest_version;
+        doc["message"] = result.message;
     }
     SendJson(request, doc);
 }
@@ -918,11 +904,7 @@ void HandleOtaStart(AsyncWebServerRequest* request) {
 
     JsonDocument doc;
     doc["started"] = result.started;
-    // Cast, not the named char[] field directly — see HandleOtaCheckProgress's own
-    // comment. result happens to still be alive here (not nested in a narrower scope),
-    // so this isn't a live bug, but it's the same fragile pattern and one refactor away
-    // from being one.
-    doc["reason"] = static_cast<const char*>(result.reason);
+    doc["reason"] = result.reason;
 
     SendJson(request, doc);
 }
