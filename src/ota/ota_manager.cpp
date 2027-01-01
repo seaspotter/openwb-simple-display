@@ -13,6 +13,7 @@
 #include <mbedtls/sha256.h>
 
 #include <Arduino.h>
+#include <esp_heap_caps.h>
 #include <freertos/semphr.h>
 
 #include "app_config_build.h"
@@ -44,6 +45,24 @@ char g_install_failure_reason[64] = "";
 portMUX_TYPE g_check_mux = portMUX_INITIALIZER_UNLOCKED;
 bool g_check_in_progress = false;
 UpdateCheckResult g_last_check_result;
+
+// These one-shot tasks' 12KB stacks are a large, single contiguous allocation against
+// this chip's scarce steady-state free internal heap (~20KB on the S3) — reproduced
+// live: StartUpdateCheck() sometimes failed outright ("Prüf-Task konnte nicht gestartet
+// werden") purely from fragmentation, with total free bytes looking sufficient on
+// paper. PSRAM is otherwise idle on both boards, so each stack buffer is allocated
+// there once and reused for every later call (the TCB stays in internal RAM, as
+// FreeRTOS requires, but it's only a couple hundred bytes) — only one instance of any
+// of these three tasks ever runs at a time, so there's nothing to free between calls.
+TaskHandle_t CreateOneShotTaskWithPsramStack(TaskFunction_t task_body, const char* name, void* arg,
+                                              BaseType_t core, StackType_t** stack_buf, StaticTask_t* tcb,
+                                              uint32_t stack_bytes) {
+    if (*stack_buf == nullptr) {
+        *stack_buf = static_cast<StackType_t*>(heap_caps_malloc(stack_bytes, MALLOC_CAP_SPIRAM));
+        if (*stack_buf == nullptr) return nullptr;
+    }
+    return xTaskCreateStaticPinnedToCore(task_body, name, stack_bytes, arg, 1, *stack_buf, tcb, core);
+}
 
 void ApplyCaCertBundle(WiFiClientSecure& client) {
     client.setCACertBundle(x509_crt_imported_bundle_bin_start,
@@ -150,8 +169,10 @@ bool FetchManifest(const char* url, Manifest& out, void (*on_wait_tick)()) {
         return false;
     }
 
-    if (xTaskCreatePinnedToCore(FetchManifestTaskBody, "ota_check", 12288, args, 1, nullptr, 1) !=
-        pdPASS) {
+    static StackType_t* s_manifest_stack = nullptr;
+    static StaticTask_t s_manifest_tcb;
+    if (CreateOneShotTaskWithPsramStack(FetchManifestTaskBody, "ota_check", args, 1, &s_manifest_stack,
+                                         &s_manifest_tcb, 12288) == nullptr) {
         vSemaphoreDelete(args->done);
         delete args;
         return false;
@@ -251,8 +272,10 @@ void StartUpdateCheck() {
     portEXIT_CRITICAL(&g_check_mux);
     if (already_running) return;
 
-    if (xTaskCreatePinnedToCore(UpdateCheckTaskBody, "ota_check_req", 12288, nullptr, 1, nullptr, 1) !=
-        pdPASS) {
+    static StackType_t* s_check_stack = nullptr;
+    static StaticTask_t s_check_tcb;
+    if (CreateOneShotTaskWithPsramStack(UpdateCheckTaskBody, "ota_check_req", nullptr, 1, &s_check_stack,
+                                         &s_check_tcb, 12288) == nullptr) {
         portENTER_CRITICAL(&g_check_mux);
         g_check_in_progress = false;
         // Reset fully, not just the message — otherwise a stale success/update_available
@@ -489,9 +512,11 @@ InstallResult StartInstall(bool force) {
     g_install_progress = 0;
     g_install_in_progress = true;
 
-    BaseType_t created = xTaskCreatePinnedToCore(InstallTaskBody, "ota_install", 12288, nullptr,
-                                                  1, nullptr, 0);
-    if (created != pdPASS) {
+    static StackType_t* s_install_stack = nullptr;
+    static StaticTask_t s_install_tcb;
+    TaskHandle_t created = CreateOneShotTaskWithPsramStack(InstallTaskBody, "ota_install", nullptr, 0,
+                                                            &s_install_stack, &s_install_tcb, 12288);
+    if (created == nullptr) {
         g_install_in_progress = false;
         g_install_progress = -1;
         strlcpy(result.reason, "Installations-Task konnte nicht gestartet werden", sizeof(result.reason));
