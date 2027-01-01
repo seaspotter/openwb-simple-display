@@ -21,7 +21,35 @@
 #include "miniz.h"              // ROM inflate (tinfl), esp_rom component
 #include "gsl3680_touch.h"
 
+#include "util/logging.h"
+
 static const char *TAG = "gsl3680";
+
+// See the header's own comment on _commsFailStartUs for why this exists. 2s is well past
+// any noise-induced dropout RELEASE_MS rides out (65ms) — by the time this fires, it's a
+// real, sustained loss of comms, not a blip.
+static const int64_t kCommsFailReportUs = 2 * 1000 * 1000;
+
+void gsl3680_touch::_noteCommsHealth(bool ok, bool rawReadOk, bool stalled)
+{
+    if (ok) {
+        _commsFailStartUs = 0;
+        _commsFailLogged = false;
+        return;
+    }
+    const int64_t now = esp_timer_get_time();
+    if (_commsFailStartUs == 0) {
+        _commsFailStartUs = now;
+        return;
+    }
+    if (!_commsFailLogged && now - _commsFailStartUs > kCommsFailReportUs) {
+        _commsFailLogged = true;
+        char msg[72];
+        snprintf(msg, sizeof(msg), "touch comms failing 2s+ (i2c_read=%d stalled_scan=%d)",
+                 rawReadOk, stalled);
+        util::LogWarn("gsl3680", msg);
+    }
+}
 
 /* The firmware image --------------------------------------------------------
  *
@@ -405,23 +433,28 @@ bool gsl3680_touch::getTouch(uint16_t *x, uint16_t *y, uint8_t *fingersOut)
     // noisy installation.  A failed read is a dropout, ridden out below.
     const int64_t now = esp_timer_get_time();
     uint8_t d[4 + 4 * MAX_CONTACTS];
-    bool readOk = _read(REG_TOUCH, d, sizeof(d));
+    const bool rawReadOk = _read(REG_TOUCH, d, sizeof(d));
+    bool readOk = rawReadOk;
+    bool stalled = false;
 
     if (readOk) {
         uint32_t frame = (uint32_t)d[1] | ((uint32_t)d[2] << 8) | ((uint32_t)d[3] << 16);
         if (frame == _lastFrame) {
             if (now - _frameUs < GSL3680_STALL_US) {
                 // The same scan as last time: no new information.
+                _noteCommsHealth(true, rawReadOk, stalled);
                 if (_lastResult) { *x = _outX; *y = _outY; }
                 if (fingersOut) *fingersOut = _lastCount;
                 return _lastResult;
             }
+            stalled = true;
             readOk = false;                          // stalled: treat as a dropout
         } else {
             _lastFrame = frame;
             _frameUs = now;
         }
     }
+    _noteCommsHealth(readOk, rawReadOk, stalled);
 
     // Decode the usable contacts into native coordinates.
     uint16_t cx[MAX_CONTACTS], cy[MAX_CONTACTS];

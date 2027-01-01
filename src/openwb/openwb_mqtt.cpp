@@ -1200,10 +1200,19 @@ bool Connect() {
     // leaves a watchdog-safe margin while giving connect()'s CONNACK read real broker
     // latency slack; raised further once the connection is up, below.
     g_mqtt.setSocketTimeout(4);
-    // Must be set before connect() — goes into the CONNECT packet itself. Short on
-    // purpose: this board has a periodic full-link stall it doesn't survive (see
-    // README-OPENWB-PATCH.md), so detect it fast and let Loop()'s reconnect do the work.
-    g_mqtt.setKeepAlive(15);
+#ifdef ARDUINO_ESP32P4_DEV
+    // loop() tolerates MQTT_MAX_MISSED_PINGS missed pings (see lib/pubsubclient's own
+    // README-OPENWB-PATCH.md) before giving up, so keepAlive*(MQTT_MAX_MISSED_PINGS+1) is
+    // the total silence this board's link gets before a reconnect is forced: 15s*3 = 45s
+    // — shorter than this board's "periodic full-link stall" (see the same README)
+    // actually lasts sometimes, confirmed live via the debug log showing a steady ~45s
+    // reconnect cadence even at idle. 20s*3 = 60s gives the stall more room to pass on
+    // its own before paying for a full reconnect + resubscribe cycle (itself what was
+    // leaving chargepoint data stale for minutes at a time) — kept safely under
+    // net_task.cpp's separate kLinkWedgeRestartMs (90s), which reboots the whole device
+    // if nothing at all comes through for that long; this should never race that.
+    g_mqtt.setKeepAlive(20);
+#endif
 
     // g_client_id (<=31 chars device_name + '-' + 8 hex chars + NUL) outlives this
     // function — RequestDailyLog's command topic reuses it, same id every reconnect.
@@ -1337,13 +1346,23 @@ void Loop() {
     // that doesn't exist on the openWB side would otherwise retry forever. Not under
     // ARDUINO_ESP32P4_DEV — the lost-subscribe-packet mechanism isn't specific to this
     // board's hosted WiFi, just more likely on it.
+    //
+    // Deliberately NOT gated on GetChargepointStatus(i).valid (unlike the similarly-shaped
+    // vehicle-name/graph-chunk retries): valid only reflects simpleAPI/#'s own SUBSCRIBE —
+    // of the three packets SubscribeChargepointTopics fires, set/charge_template (chargemode
+    // feedback) or set/log could independently be the one silently dropped while
+    // simpleAPI/# succeeds, leaving the chargepoint "valid" and this retry permanently
+    // skipped even though chargemode echoes never arrive. Reproduced live: a chargemode
+    // change took 21+ seconds to show up on-screen, recovering only once an unrelated full
+    // reconnect happened to re-subscribe everything from scratch. Retrying all three
+    // unconditionally is cheap — a redundant SUBSCRIBE just gets the same retained state
+    // republished again — and still bounded by the existing per-chargepoint retry budget.
     constexpr uint32_t kChargepointSubscribeRetryIntervalMs = 15000;
     if (now_ms - g_last_chargepoint_subscribe_retry_ms >= kChargepointSubscribeRetryIntervalMs) {
         g_last_chargepoint_subscribe_retry_ms = now_ms;
         const config::AppConfig& cfg = config::Store().Get();
         for (uint8_t i = 0; i < cfg.chargepoint_count && i < config::AppConfig::kMaxChargepoints; ++i) {
             if (g_chargepoint_subscribe_retries_left[i] == 0) continue;
-            if (state::State().GetChargepointStatus(i).valid) continue;
             --g_chargepoint_subscribe_retries_left[i];
             SubscribeChargepointTopics(config::GetChargepointId(cfg, i));
         }

@@ -158,6 +158,16 @@ private:
     int64_t  _holdUs = 0;              // when the current jump rejection began (0 = none)
     int64_t  _frameUs = 0;             // when the frame counter last advanced
 
+    // openwb-display addition: getTouch() rides out a failed/stalled read silently (by
+    // design, see its own comment) so a real finger lift is never mistaken for noise —
+    // but that means a genuinely wedged controller or I2C bus looks identical to "nobody's
+    // touching the screen" from the outside, with nothing in any log to tell them apart.
+    // This tracks how long comms (not "no finger") has been unhealthy, and reports it once
+    // per outage if that stretches well past what noise alone would explain.
+    int64_t  _commsFailStartUs = 0;    // 0 = comms currently healthy
+    bool     _commsFailLogged = false;
+    void     _noteCommsHealth(bool ok, bool rawReadOk, bool stalled);
+
     void     _resetFilter();
     uint16_t _median(const uint16_t *hist) const;
 };
