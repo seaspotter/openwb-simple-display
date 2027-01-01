@@ -155,7 +155,7 @@ void NetTask(void* /*param*/) {
 
         if (cfg.ota_auto_check && now - last_ota_check_ms >= cfg.ota_check_interval_s * 1000UL) {
             if (ota::ShouldAttemptAutomaticInstall()) {
-                ota::UpdateCheckResult check = ota::CheckForUpdate(/*auto_triggered=*/true);
+                ota::UpdateCheckResult check = ota::CheckForUpdate(/*auto_triggered=*/true, openwb::mqtt::Loop);
                 // Re-read, not the `cfg` snapshot from the top of this loop iteration: the
                 // check above is a real network round-trip (seconds), long enough for
                 // someone to have just turned auto-install off from the web UI — using the

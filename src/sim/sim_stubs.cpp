@@ -64,7 +64,7 @@ namespace ota {
 
 bool IsUpdateAvailable() { return false; }
 
-UpdateCheckResult CheckForUpdate(bool /*auto_triggered*/) {
+UpdateCheckResult CheckForUpdate(bool /*auto_triggered*/, void (*/*on_wait_tick*/)()) {
     UpdateCheckResult result;
     result.success = true;
     snprintf(result.current_version, sizeof(result.current_version), "0.0.0-sim");
@@ -73,6 +73,14 @@ UpdateCheckResult CheckForUpdate(bool /*auto_triggered*/) {
     std::printf("[sim] ota::CheckForUpdate() called (no-op in simulator)\n");
     return result;
 }
+
+void StartUpdateCheck() {
+    std::printf("[sim] ota::StartUpdateCheck() called (no-op in simulator)\n");
+}
+
+bool IsUpdateCheckInProgress() { return false; }
+
+UpdateCheckResult GetLastCheckResult() { return CheckForUpdate(false, nullptr); }
 
 InstallResult StartInstall(bool /*force*/) {
     InstallResult result;
