@@ -899,9 +899,14 @@ void HandleOtaCheckProgress(AsyncWebServerRequest* request) {
         ota::UpdateCheckResult result = ota::GetLastCheckResult();
         doc["success"] = result.success;
         doc["update_available"] = result.update_available;
-        doc["current_version"] = result.current_version;
-        doc["latest_version"] = result.latest_version;
-        doc["message"] = result.message;
+        // Cast to const char*, not the named char[N] fields directly — see
+        // WriteChargepointJson's own comment on this exact pitfall. result goes out of
+        // scope at this block's closing brace, before SendJson() below ever serializes
+        // it, so the array overload's non-owning "linked" pointer would already be
+        // dangling by then (reproduced live: the web UI showed "...: undefined").
+        doc["current_version"] = static_cast<const char*>(result.current_version);
+        doc["latest_version"] = static_cast<const char*>(result.latest_version);
+        doc["message"] = static_cast<const char*>(result.message);
     }
     SendJson(request, doc);
 }
@@ -913,7 +918,11 @@ void HandleOtaStart(AsyncWebServerRequest* request) {
 
     JsonDocument doc;
     doc["started"] = result.started;
-    doc["reason"] = result.reason;
+    // Cast, not the named char[] field directly — see HandleOtaCheckProgress's own
+    // comment. result happens to still be alive here (not nested in a narrower scope),
+    // so this isn't a live bug, but it's the same fragile pattern and one refactor away
+    // from being one.
+    doc["reason"] = static_cast<const char*>(result.reason);
 
     SendJson(request, doc);
 }
