@@ -24,6 +24,8 @@ enum class CommandType {
     kSetPvLimitSoc,
     kSetPvLimitAmount,
     kSetMaxPriceEco,
+    kSetVehicle,
+    kSetManualSoc,
 };
 
 struct CommandRequest {
@@ -33,7 +35,9 @@ struct CommandRequest {
     float amps;              // kSetChargecurrent
     bool locked;             // kSetChargepointLock
     char limit_type[8];      // kSetInstantLimitType, kSetPvLimitType: "none"|"soc"|"amount"
-    float value;             // kSet*LimitSoc/Amount (percent/kWh), kSetMaxPriceEco (ct)
+    float value;             // kSet*LimitSoc/Amount (percent/kWh), kSetMaxPriceEco (ct),
+                              // kSetManualSoc (percent)
+    uint8_t vehicle_id;      // kSetVehicle
 };
 
 // Non-blocking; false if the internal queue is full.

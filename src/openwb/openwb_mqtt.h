@@ -57,6 +57,12 @@ HcFlag GetRootHomeConsumptionFlag();
 void SetChargemode(uint8_t chargepoint_id, ChargeMode mode);
 void SetChargecurrent(uint8_t chargepoint_id, float amps);
 void SetChargepointLock(uint8_t chargepoint_id, bool locked);
+// vehicle_id must be one of the ids from state::AppState::GetDiscoveredVehicles — openWB
+// republishes the chargepoint's connected_vehicle_name once applied.
+void SetVehicle(uint8_t chargepoint_id, uint8_t vehicle_id);
+// Only actually takes effect on a vehicle whose configured SoC source is "manual" — see
+// openwb::DiscoveredVehicle::soc_is_manual's own comment. soc_percent is 0-100.
+void SetManualSoc(uint8_t chargepoint_id, float soc_percent);
 
 // Per-mode settings popup — type is "none" | "soc" | "amount"; soc is 0-100 (percent),
 // amount is 1-50 (kWh). See

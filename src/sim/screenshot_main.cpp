@@ -132,6 +132,26 @@ int main() {
     capture_popup("eco_charging", "/11_popup_eco_light.bmp");
     sim::SetFakeChargepointMode("pv_charging");
 
+    screens::ShowStatusScreen(1);
+    Settle();
+    {
+        lv_obj_t* card = screens::DebugGetFirstChargepointCard();
+        if (card != nullptr) screens::DebugOpenVehiclePicker(card);
+    }
+    Settle();
+    WriteBmp((out_dir + "/11b_vehicle_picker_light.bmp").c_str());
+    lv_obj_clean(lv_layer_top());
+
+    screens::ShowStatusScreen(1);
+    Settle();
+    {
+        lv_obj_t* card = screens::DebugGetFirstChargepointCard();
+        if (card != nullptr) screens::DebugOpenManualSocEditor(card);
+    }
+    Settle();
+    WriteBmp((out_dir + "/11c_manual_soc_editor_light.bmp").c_str());
+    lv_obj_clean(lv_layer_top());
+
     screens::ShowStatusScreen(2);
     Settle();
     WriteBmp((out_dir + "/04_status_multi_light.bmp").c_str());
@@ -171,6 +191,26 @@ int main() {
     screens::ShowStatusScreen(2);
     Settle();
     WriteBmp((out_dir + "/08_status_multi_dark.bmp").c_str());
+
+    screens::ShowStatusScreen(1);
+    Settle();
+    {
+        lv_obj_t* card = screens::DebugGetFirstChargepointCard();
+        if (card != nullptr) screens::DebugOpenVehiclePicker(card);
+    }
+    Settle();
+    WriteBmp((out_dir + "/14b_vehicle_picker_dark.bmp").c_str());
+    lv_obj_clean(lv_layer_top());
+
+    screens::ShowStatusScreen(1);
+    Settle();
+    {
+        lv_obj_t* card = screens::DebugGetFirstChargepointCard();
+        if (card != nullptr) screens::DebugOpenManualSocEditor(card);
+    }
+    Settle();
+    WriteBmp((out_dir + "/14c_manual_soc_editor_dark.bmp").c_str());
+    lv_obj_clean(lv_layer_top());
 
     return 0;
 }

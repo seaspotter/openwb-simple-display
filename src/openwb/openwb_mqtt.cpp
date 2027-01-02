@@ -25,6 +25,11 @@ namespace {
 constexpr char kTag[] = "openwb_mqtt";
 constexpr char kSimpleApiChargepointPrefix[] = "openWB/simpleAPI/chargepoint/";
 constexpr char kRawChargepointPrefix[] = "openWB/chargepoint/";
+// Retained for every CONFIGURED vehicle (not just one currently connected to a
+// chargepoint) — a single wildcard subscribe (see Subscribe()) delivers every vehicle's
+// id+name in one shot, with no separate discovery step needed (unlike
+// EnsureChargepointDiscovered's hierarchy-topic scan + follow-up name subscribe).
+constexpr char kVehiclePrefix[] = "openWB/vehicle/";
 constexpr uint32_t kReconnectIntervalMs = 5000;
 constexpr uint8_t kMaxMessagesPerLoop = 20; // drain a backlog instead of lagging behind it
 // openWB/chargepoint/<id>/set/log's JSON payload (charging session totals) runs well
@@ -164,6 +169,13 @@ portMUX_TYPE g_extra_components_lock = portMUX_INITIALIZER_UNLOCKED;
 constexpr uint8_t kMaxDiscoveredChargepoints = 8;
 openwb::DiscoveredChargepoint g_discovered_chargepoints[kMaxDiscoveredChargepoints];
 uint8_t g_discovered_chargepoint_count = 0;
+
+// Every vehicle id openWB reports a name for — feeds the on-device vehicle-reassignment
+// picker (screen_chargepoint.cpp) via state::AppState::GetDiscoveredVehicles. Matches
+// state::AppState::kMaxDiscoveredVehicles.
+constexpr uint8_t kMaxDiscoveredVehicles = 10;
+openwb::DiscoveredVehicle g_discovered_vehicles[kMaxDiscoveredVehicles];
+uint8_t g_discovered_vehicle_count = 0;
 
 // `component` is "counter" or "consumer", `flag_field` the matching
 // is_home_consumption_{counter,consumer} config key — see ExtraComponent's comment for why
@@ -351,6 +363,54 @@ bool HandleDiscoveredChargepointName(uint8_t id, const char* name) {
         }
     }
     return false;
+}
+
+void PublishDiscoveredVehicles() {
+    state::State().SetDiscoveredVehicles(g_discovered_vehicles, g_discovered_vehicle_count);
+}
+
+// The id+name both arrive in this one retained message — unlike chargepoint discovery
+// (a separate hierarchy scan, then a follow-up name subscribe), so discovery and naming
+// are one step here: find-or-add the id, then (re)set its name either way, since a
+// retained message can also just be an update to an already-known vehicle's name.
+void HandleVehicleNameMessage(uint8_t id, const char* name) {
+    FindOrAddResult result = FindOrAdd(g_discovered_vehicles, &g_discovered_vehicle_count, id);
+    if (result == FindOrAddResult::kFull) {
+        util::LogWarn(kTag, "discovered vehicle but the tracking array is full, dropping it");
+        return;
+    }
+    for (uint8_t i = 0; i < g_discovered_vehicle_count; ++i) {
+        if (g_discovered_vehicles[i].id == id) {
+            strlcpy(g_discovered_vehicles[i].name, name, sizeof(g_discovered_vehicles[i].name));
+            break;
+        }
+    }
+    PublishDiscoveredVehicles();
+}
+
+// openWB/vehicle/<id>/soc_module/config's payload is a JSON object ({"type": "manual" |
+// null | a real API module's own name, "configuration": {...}}), unlike the plain-string
+// name topic above — same find-or-add-then-update shape as HandleVehicleNameMessage,
+// just updating soc_is_manual instead of name. A message for a vehicle not yet seen via
+// the name topic is still recorded (under a placeholder empty name, filled in once/if
+// that topic arrives too) rather than dropped — the two topics can arrive in either order.
+void HandleVehicleSocModuleMessage(uint8_t id, const char* payload) {
+    JsonDocument doc;
+    if (deserializeJson(doc, payload) != DeserializationError::Ok) return;
+    bool is_manual = strcmp(doc["type"] | "", "manual") == 0;
+
+    FindOrAddResult result = FindOrAdd(g_discovered_vehicles, &g_discovered_vehicle_count, id);
+    if (result == FindOrAddResult::kFull) {
+        util::LogWarn(kTag, "discovered vehicle but the tracking array is full, dropping it");
+        return;
+    }
+    for (uint8_t i = 0; i < g_discovered_vehicle_count; ++i) {
+        if (g_discovered_vehicles[i].id == id) {
+            g_discovered_vehicles[i].soc_is_manual = is_manual;
+            break;
+        }
+    }
+    PublishDiscoveredVehicles();
 }
 
 // Defined further down; forward-declared here so SumTrackedChildrenPower can look up a
@@ -634,6 +694,24 @@ void HandleLogMessage(uint8_t id, const char* payload) {
     state::State().SetChargepointStatus(static_cast<uint8_t>(slot), status);
 }
 
+// Read-only, raw (not simpleAPI) topic — simpleAPI's own mirror drops this vehicle id
+// field entirely (only vehicle_name survives its transform; see
+// ChargepointStatus::connected_vehicle_id's own comment), so this is fetched directly
+// the same way set/log and set/charge_template already are.
+void HandleConnectedVehicleInfoMessage(uint8_t id, const char* payload) {
+    int slot = SlotForChargepointId(id);
+    if (slot < 0) return;
+
+    JsonDocument doc;
+    if (deserializeJson(doc, payload) != DeserializationError::Ok) return;
+    if (!doc["id"].is<int>()) return;
+
+    openwb::ChargepointStatus status = state::State().GetChargepointStatus(static_cast<uint8_t>(slot));
+    status.connected_vehicle_id = static_cast<uint8_t>(doc["id"].as<int>());
+    status.connected_vehicle_id_known = true;
+    state::State().SetChargepointStatus(static_cast<uint8_t>(slot), status);
+}
+
 // Read-only: openWB/chargepoint/<id>/set/charge_template is what simpleAPI_mqtt.py itself
 // writes to when it applies an external command — reading from here directly mirrors in
 // milliseconds (confirmed live: ~5ms for chargemode), instead of waiting for openWB's own
@@ -749,6 +827,12 @@ void OnMessage(char* topic, uint8_t* payload_bytes, unsigned int length) {
     if (ParseIdAfterPrefix(topic, kRawChargepointPrefix, &id, &rest)) {
         if (strcmp(rest, "set/log") == 0) HandleLogMessage(id, payload);
         else if (strcmp(rest, "set/charge_template") == 0) HandleChargeTemplateMessage(id, payload);
+        else if (strcmp(rest, "get/connected_vehicle/info") == 0) HandleConnectedVehicleInfoMessage(id, payload);
+        return;
+    }
+    if (ParseIdAfterPrefix(topic, kVehiclePrefix, &id, &rest)) {
+        if (strcmp(rest, "name") == 0) HandleVehicleNameMessage(id, payload);
+        else if (strcmp(rest, "soc_module/config") == 0) HandleVehicleSocModuleMessage(id, payload);
         return;
     }
     HandleGlobalMessage(topic, payload);
@@ -758,12 +842,18 @@ void OnMessage(char* topic, uint8_t* payload_bytes, unsigned int length) {
 // chargepoint didn't go valid from that burst (see Loop()'s own comment) — one place to
 // keep the three topics in sync rather than two copies that could drift apart.
 void SubscribeChargepointTopics(uint8_t id) {
-    char topic[48];
+    // "openWB/chargepoint/255/get/connected_vehicle/info" alone is 51 bytes including the
+    // NUL — sized with real headroom, not the next-exact fit (see Publish()'s own comment
+    // on the same class of bug: a too-tight buffer here would silently subscribe to a
+    // truncated topic openWB never publishes, with no error on either side).
+    char topic[64];
     snprintf(topic, sizeof(topic), "openWB/simpleAPI/chargepoint/%u/#", id);
     g_mqtt.subscribe(topic);
     snprintf(topic, sizeof(topic), "openWB/chargepoint/%u/set/log", id);
     g_mqtt.subscribe(topic);
     snprintf(topic, sizeof(topic), "openWB/chargepoint/%u/set/charge_template", id);
+    g_mqtt.subscribe(topic);
+    snprintf(topic, sizeof(topic), "openWB/chargepoint/%u/get/connected_vehicle/info", id);
     g_mqtt.subscribe(topic);
 }
 
@@ -779,6 +869,13 @@ void Subscribe() {
     // Readable anonymously even with user management on — see GlobalStatus's comment.
     g_mqtt.subscribe("openWB/system/security/user_management_active");
     g_mqtt.subscribe("openWB/general/allow_unencrypted_access");
+    // Single-level wildcard: matches "openWB/vehicle/<id>/name" only, not the deeper
+    // "openWB/vehicle/template/..." topics — every configured vehicle's retained name
+    // arrives from this one subscribe, no per-id discovery step needed.
+    g_mqtt.subscribe("openWB/vehicle/+/name");
+    // Same single-level-wildcard shape — every configured vehicle's soc_module config
+    // (used only to gate the manual-SoC editor; see DiscoveredVehicle::soc_is_manual).
+    g_mqtt.subscribe("openWB/vehicle/+/soc_module/config");
     g_mqtt.subscribe(kHierarchyRootIdTopic);
     // Already known from a prior connection on this boot — a new MQTT session has no memory
     // of our old subscriptions, same reconnect handling as the extra counters/consumers
@@ -949,6 +1046,18 @@ void SetChargecurrent(uint8_t chargepoint_id, float amps) {
 
 void SetChargepointLock(uint8_t chargepoint_id, bool locked) {
     Publish(chargepoint_id, "chargepoint_lock", locked ? "true" : "false");
+}
+
+void SetVehicle(uint8_t chargepoint_id, uint8_t vehicle_id) {
+    char value[4];
+    snprintf(value, sizeof(value), "%u", vehicle_id);
+    Publish(chargepoint_id, "vehicle", value);
+}
+
+void SetManualSoc(uint8_t chargepoint_id, float soc_percent) {
+    char value[4];
+    snprintf(value, sizeof(value), "%d", static_cast<int>(soc_percent));
+    Publish(chargepoint_id, "manual_soc", value);
 }
 
 void SetInstantLimitType(uint8_t chargepoint_id, const char* type) {

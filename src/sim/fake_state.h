@@ -28,6 +28,8 @@ inline void SeedFakeState() {
     std::strncpy(cp0.chargemode, "pv_charging", sizeof(cp0.chargemode) - 1);
     cp0.soc_percent = 58;
     std::strncpy(cp0.connected_vehicle_name, "Model 3", sizeof(cp0.connected_vehicle_name) - 1);
+    cp0.connected_vehicle_id = 1;
+    cp0.connected_vehicle_id_known = true;
     cp0.phases_in_use = 3;
     cp0.evse_current_a = 16;
     std::strncpy(cp0.name, "MQTT-Ladepunkt 3", sizeof(cp0.name) - 1);
@@ -47,6 +49,19 @@ inline void SeedFakeState() {
     std::strncpy(cp1.chargemode, "stop", sizeof(cp1.chargemode) - 1);
     std::strncpy(cp1.name, "MQTT-Ladepunkt 4", sizeof(cp1.name) - 1);
     state::State().SetChargepointStatus(1, cp1);
+
+    openwb::DiscoveredVehicle vehicles[3]{};
+    vehicles[0].id = 0;
+    std::strncpy(vehicles[0].name, "Standardfahrzeug", sizeof(vehicles[0].name) - 1);
+    vehicles[1].id = 1;
+    std::strncpy(vehicles[1].name, "Model 3", sizeof(vehicles[1].name) - 1);
+    // Exercises the manual-SoC editor (cp0 above is "connected" to this vehicle) —
+    // a real Model 3 would of course have its own API-based SoC, but this is only fake
+    // seed data for the screenshot tool, not a claim about any real vehicle.
+    vehicles[1].soc_is_manual = true;
+    vehicles[2].id = 2;
+    std::strncpy(vehicles[2].name, "ID.4", sizeof(vehicles[2].name) - 1);
+    state::State().SetDiscoveredVehicles(vehicles, 3);
 }
 
 // Screenshot tool only — switches chargepoint 0's mode (and seeds that mode's popup
