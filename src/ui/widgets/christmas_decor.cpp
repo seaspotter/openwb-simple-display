@@ -79,17 +79,12 @@ lv_obj_t* AddCardBackgroundDecor(lv_obj_t* card, lv_obj_t* vertical_anchor) {
     lv_obj_add_flag(tree, LV_OBJ_FLAG_IGNORE_LAYOUT);
     lv_obj_remove_flag(tree, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_image_opa(tree, kBackgroundDecorOpa, LV_PART_MAIN);
-    // vertical_anchor is already lv_pct(100) wide, so centering on it lands the tree at
-    // the card's horizontal center too — same as lv_obj_center(card) would, but without
-    // the vertical position drifting between single- and multi-chargepoint layouts (the
-    // card's own height isn't fixed; a specific content row's position within it is).
+    // vertical_anchor is a fixed content row, not the card's own bounding box, since the
+    // card's height varies between single- and multi-chargepoint layouts.
     lv_obj_align_to(tree, vertical_anchor, LV_ALIGN_CENTER, 0, 0);
 
-    // A candle wreath flanking the tree, 2 per side — like a real Adventskranz — one
-    // more lit per completed Advent week (1-4). Each side chains outward from the tree
-    // (first candle aligned to the tree, second aligned to the first), alternating sides
-    // so a partial count (e.g. week 1 or 3) still looks symmetric-ish rather than
-    // lopsided.
+    // One more candle lit per completed Advent week (1-4), 2 per side, each side chaining
+    // outward from the tree so a partial count still looks roughly symmetric.
     lv_obj_t* chain_end[2] = {tree, tree};
     lv_align_t out_align[2] = {LV_ALIGN_OUT_LEFT_MID, LV_ALIGN_OUT_RIGHT_MID};
     constexpr lv_coord_t kCandleGap = 6; // visually separates each candle from its neighbor
@@ -138,9 +133,8 @@ void AddLichterketteBackground(lv_obj_t* status_bar) {
     constexpr lv_coord_t kVerticalNudgeDown = 9;
     lv_coord_t baseline_y = (height - sag) / 2 + kVerticalNudgeDown;
 
-    // Same size as the bar itself, not a new row: drawn *into* the status bar's own
-    // background rather than pushing the flow panel/chargepoint card down below it, per
-    // the user's call — a background strip, not another box in the layout.
+    // Same size as the bar itself, drawn *into* its background rather than pushing
+    // anything below it down.
     lv_obj_t* decor = lv_obj_create(status_bar);
     lv_obj_set_style_bg_opa(decor, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(decor, 0, LV_PART_MAIN);
@@ -155,11 +149,8 @@ void AddLichterketteBackground(lv_obj_t* status_bar) {
 
     lv_coord_t segment_w = width / kLichterketteBulbCount;
 
-    // Hand-drawn "flat" lichterkette, not an icon/image: a wavy wire sagging between
-    // bulbs, like a string of lights draped loosely behind the status bar — matches the
-    // user's chosen reference style (flat, no gloss/glow, same no-shadow theme as the
-    // rest of the UI). lv_line only draws straight segments, so each scallop is
-    // point-sampled from a half-sine to read as a smooth dip.
+    // lv_line only draws straight segments, so each scallop is point-sampled from a
+    // half-sine to read as a smooth dip.
     static lv_point_precise_t points[kLichterketteBulbCount * kLichterkettePointsPerSegment + 1];
     int point_count = 0;
     for (int seg = 0; seg < kLichterketteBulbCount; ++seg) {
@@ -176,15 +167,11 @@ void AddLichterketteBackground(lv_obj_t* status_bar) {
     lv_line_set_points(wire, points, point_count);
     lv_obj_set_style_line_width(wire, 2, LV_PART_MAIN);
     lv_obj_set_style_line_color(wire, colors.muted, LV_PART_MAIN);
-    // Faint: this sits behind the bar's own clock/icons/brand label, so it reads as a
-    // backdrop texture rather than competing with them for attention.
     lv_obj_set_style_line_opa(wire, static_cast<lv_opa_t>(90), LV_PART_MAIN);
     lv_obj_set_style_line_rounded(wire, true, LV_PART_MAIN);
     lv_obj_remove_flag(wire, LV_OBJ_FLAG_CLICKABLE);
 
-    // One bulb per scallop, hung at its lowest point — not evenly spread across the full
-    // width independent of the wire, so each light visually belongs to the wire it hangs
-    // from rather than floating over it.
+    // One bulb per scallop, hung at its lowest point.
     for (int i = 0; i < kLichterketteBulbCount; ++i) {
         lv_coord_t bulb_x = i * segment_w + segment_w / 2 - bulb_size / 2;
         lv_coord_t bulb_y = baseline_y + sag - bulb_size / 2;

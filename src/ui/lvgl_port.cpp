@@ -46,14 +46,10 @@ enum class ScreenMode { kBoot, kProvisioning, kNeedsSetup, kStatus };
 
 // Moves off the initial boot screen once the net task has news: either the captive
 // portal is up (no saved WiFi) or normal operation has started (network_ready). Network
-// readiness always wins — it means WiFi is up and the portal, if it ever showed, is done.
-//
-// Network-ready alone isn't enough to show real status, though: a freshly provisioned
-// device has WiFi but no MQTT broker yet (the captive portal only ever collects WiFi
-// credentials — see wifi_manager.cpp), so it'd otherwise land on an empty, unexplained
-// status screen. kNeedsSetup points at the web UI instead; it clears only on the next
-// reboot after the web UI's "Speichern & Neustart" sets a broker host, same as every
-// other config change in this project.
+// readiness always wins. A freshly provisioned device has WiFi but no MQTT broker yet
+// (the captive portal only ever collects WiFi credentials, see wifi_manager.cpp), so
+// kNeedsSetup points at the web UI instead of an empty status screen; it clears only on
+// the next reboot after the web UI sets a broker host.
 void ApplyScreenTransition(ScreenMode* mode) {
     if (*mode == ScreenMode::kStatus || *mode == ScreenMode::kNeedsSetup) return;
 
@@ -103,24 +99,17 @@ bool IsWithinSleepSchedule(const config::AppConfig& cfg) {
                                     cfg.wake_start_hour, cfg.wake_start_min);
 }
 
-// Two independent reasons the backlight can be off, combined with OR so neither setting
-// disables the other: screen_timeout_s's plain inactivity timeout (unchanged from
-// before), and a configured sleep schedule's own, shorter wake-grace timeout while inside
-// its window. A touch always wins immediately either way — idle_ms resets to ~0 on every
-// touch (see state::NoteTouch, called from the touch driver), which is below both
-// thresholds the instant it happens.
+// Two independent reasons the backlight can be off, combined with OR: screen_timeout_s's
+// plain inactivity timeout, and a configured sleep schedule's own, shorter wake-grace
+// timeout while inside its window. A touch always wins immediately either way — idle_ms
+// resets to ~0 on every touch (state::NoteTouch, called from the touch driver).
 //
-// `in_sleep_window` is passed in rather than recomputed here: this runs every
-// kTimeoutCheckIntervalMs (200ms) for responsive touch-driven dimming, but the sleep
-// window only ever changes once a minute, so the caller refreshes it on the same
-// kScheduleCheckIntervalMs (30s) cadence already used for the dark-mode schedule instead
-// of doing a clock read+localtime_r 5x/second for no benefit.
-// Reads/writes AppState's dimmed flag directly rather than a function-local one: a direct
-// brightness change from the web UI also needs to flip this (see that call site's own
-// comment), and a second, task-local copy of the same
-// flag could only ever learn about that through this function's own edge-triggered check
-// below — which never fires for a change made outside of it. One flag, one source of
-// truth, read fresh every call instead of carried across calls by the caller.
+// `in_sleep_window` is passed in rather than recomputed here: the sleep window only
+// changes once a minute, so the caller refreshes it on the slower kScheduleCheckIntervalMs
+// cadence instead of a clock read+localtime_r on every 200ms timeout check.
+// Reads/writes AppState's dimmed flag directly, not a function-local copy — a direct
+// brightness change from the web UI also needs to flip this, so there must be one shared
+// flag rather than two that can disagree.
 void ApplyScreenTimeout(bool in_sleep_window) {
     const config::AppConfig& cfg = config::Store().Get();
     uint32_t idle_ms = millis() - state::State().LastTouchMillis();
@@ -175,15 +164,12 @@ void ApplyDarkModeSchedule(ScreenMode screen_mode) {
 }
 
 // IsSeasonalDecorActive() depends on the current date, which isn't known yet the first
-// time ShowStatusScreen() runs: network_ready flips (triggering ApplyScreenTransition's
-// one-shot ShowStatusScreen() call) before time_sync::Init() even starts the async SNTP
-// client (see net_task.cpp), and SNTP itself takes a few more seconds past that to
-// actually complete — so the chargepoint cards/status bar almost always get built while
-// the clock still reads the 1970 default, which IsSeasonalDecorActive() correctly treats
-// as "not Advent" (see christmas_decor.cpp's TodaysAdventInfo). Decorations are added only
-// once, at that creation time, so without this recheck they'd never appear until a reboot
-// that happened to race the clock sync differently. Same 30s recheck-and-rebuild pattern
-// as ApplyDarkModeSchedule, just keyed on the live Advent-window result instead of a
+// time ShowStatusScreen() runs: network_ready flips before SNTP has actually synced, so
+// the chargepoint cards/status bar almost always get built while the clock still reads
+// the 1970 default, which IsSeasonalDecorActive() treats as "not Advent". Decorations are
+// added only once, at creation time, so without this recheck they'd never appear until a
+// reboot that happened to race the clock sync differently. Same recheck-and-rebuild
+// pattern as ApplyDarkModeSchedule, keyed on the live Advent-window result instead of a
 // persisted config field.
 void ApplySeasonalDecorSchedule(ScreenMode screen_mode) {
     static bool last_known_active = false;
@@ -231,14 +217,10 @@ void LvglTask(void* /*param*/) {
         if (now - last_schedule_check >= kScheduleCheckIntervalMs) {
             last_schedule_check = now;
             in_sleep_window = IsWithinSleepSchedule(config::Store().Get());
-            // A scheduled dark/light flip rebuilds the status screen when screen_mode is
-            // kStatus — which stays true the whole time the touch-calibration wizard or
-            // the OTA progress screen is up too, since nothing here tracks that
-            // separately. Without this guard, a transition landing mid-calibration or
-            // mid-install would delete that screen out from under its own still-running
-            // timer (the same use-after-free class their own StopRefreshTimer calls
-            // guard against in the other direction) — skipping it here just delays the
-            // theme flip by at most one more 30s tick, which is inconsequential.
+            // screen_mode stays kStatus while the calibration wizard or OTA progress
+            // screen is up too (nothing here tracks that separately), so without this
+            // guard a scheduled rebuild would delete that screen out from under its own
+            // still-running timer. Skipping it just delays the theme flip by one tick.
             if (!screens::IsTouchCalibrationActive() && !screens::IsOtaProgressActive()) {
                 ApplyDarkModeSchedule(screen_mode);
                 ApplySeasonalDecorSchedule(screen_mode);
@@ -294,13 +276,9 @@ void Init() {
     BaseType_t created =
         xTaskCreatePinnedToCore(LvglTask, "lvgl", 20480, nullptr, 2, &g_task_handle, 1);
     if (created != pdPASS) {
-        // Left unchecked, this stranded the device on the boot screen forever with no
-        // diagnostic at all. Restarting here was the first instinct, but ui::Init() runs
-        // before net::Init() (see main.cpp) — restarting unconditionally would reboot-loop
-        // on a persistent failure with no web UI, no debug log, no OTA path to ever reach.
-        // Matching the same display-init-failure handling a few lines up instead: log and
-        // let the boot sequence continue into net::Init() regardless, so a broken screen
-        // doesn't also take down the device's only remaining recovery path.
+        // ui::Init() runs before net::Init() (see main.cpp) — restarting unconditionally
+        // on this failure would reboot-loop with no web UI, debug log, or OTA path ever
+        // reachable. Log and let boot continue into net::Init() instead.
         util::LogError(kTag, "LVGL task creation failed (out of memory?)");
     }
 }

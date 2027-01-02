@@ -339,12 +339,9 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
 
     if (result == config::ConfigStore::UpdateResult::kRevisionMismatch) {
         // Nothing above was ever applied — UpdateIfRevisionMatches refuses before calling
-        // its mutator at all on a mismatch (see its own comment) — so bail out before the
-        // brightness/backlight block below, which would otherwise apply a value that was
-        // never actually accepted into the stored config: hardware and cached_ would then
-        // disagree with each other the same way a failed NVS write risks (see the
-        // kPersistFailed branch's own comment), just caused by a stale submission instead
-        // of a flash error.
+        // its mutator at all on a mismatch — so bail out before the brightness/backlight
+        // block below, which would otherwise apply a value that was never actually
+        // accepted into the stored config.
         request->send(409, "application/json",
                       "{\"success\":false,\"error\":\"Einstellungen wurden zwischenzeitlich an anderer "
                       "Stelle geändert — bitte Seite neu laden und erneut speichern\"}");
@@ -352,21 +349,13 @@ bool HandlePostConfig(AsyncWebServerRequest* request, JsonVariant& json) {
     }
 
     if (body["brightness_pct"].is<int>()) {
-        // The pending on-device debounce was already cancelled above, inside the same
-        // RunLocked call as the save itself — see its own comment for why that has to
-        // be one atomic step rather than two.
-        //
-        // AppState updated BEFORE the hardware call, not after: ApplyScreenTimeout
-        // (lvgl_port.cpp) runs on an independent 200ms timer and reads both of these —
-        // doing it first means that tick never has a chance to observe "still the old
-        // idle time, still marked dimmed" in between this call and board::SetBacklight()
-        // actually lighting it up.
-        //
-        // Both matter, not just the dimmed flag: without NoteTouch, idle_ms is still
-        // however long the screen had already been idle-dimmed for, so the very next
-        // ApplyScreenTimeout tick sees that same expired idle time and immediately dims
-        // it straight back off again — this request is not a touch, so lvgl_port.cpp's
-        // own idle-timeout check would otherwise never learn the backlight is lit again.
+        // AppState updated BEFORE the hardware call: ApplyScreenTimeout (lvgl_port.cpp)
+        // runs on an independent 200ms timer and reads both of these, so doing it first
+        // means that tick can't observe "still the old idle time, still marked dimmed" in
+        // between this call and board::SetBacklight() actually lighting it up. NoteTouch
+        // matters too, not just the dimmed flag — without it, idle_ms is still however
+        // long the screen had already been idle-dimmed for, so the very next tick would
+        // just dim it straight back off again.
         state::State().NoteTouch(millis());
         state::State().SetBacklightDimmed(false);
         board::SetBacklight(static_cast<uint8_t>(std::clamp<int>(body["brightness_pct"], 0, 100)));

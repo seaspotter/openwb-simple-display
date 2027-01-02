@@ -43,13 +43,10 @@ UpdateCheckResult GetLastCheckResult();
 struct InstallResult {
     // true once the download+flash has been handed off to its own task — NOT that the
     // install finished. The caller must poll InstallProgressPercent()/
-    // InstallFailureReason() for the outcome, since the real work runs asynchronously
-    // (a full firmware download+flash blocking the calling task — the UI task, or the
-    // web server's request-handling task — for tens of seconds was the actual cause of
-    // a report where an on-device "install" appeared to do nothing: the task either
-    // froze long enough to be mistaken for a hang, or a reset during the still-pending
-    // download left the OTA slot never committed, so the device just kept booting the
-    // old firmware).
+    // InstallFailureReason() for the outcome, since the real work runs asynchronously: a
+    // full firmware download+flash blocking the calling task for tens of seconds would
+    // otherwise look like a hang (or, on an unlucky reset mid-download, silently leave
+    // the OTA slot never committed).
     bool started = false;
     char reason[64] = ""; // only set when started == false (a precondition failed)
 };

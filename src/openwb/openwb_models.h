@@ -24,10 +24,9 @@ struct ChargepointStatus {
     float soc_percent = -1;   // -1 = unknown
     char connected_vehicle_name[48] = "";
     // Learned from the raw (not simpleAPI-mirrored) openWB/chargepoint/<id>/get/
-    // connected_vehicle/info topic — simpleAPI's own mirror drops this field (only
-    // vehicle_name survives its transform), but it's needed to look up that vehicle's own
-    // openWB/vehicle/<id>/soc_module/config (see DiscoveredVehicle::soc_is_manual) to
-    // decide whether tapping the SoC value should offer a manual-entry editor.
+    // connected_vehicle/info topic — simpleAPI's mirror drops this field. Used to look up
+    // the vehicle's own soc_module/config (see DiscoveredVehicle::soc_is_manual) to decide
+    // whether tapping the SoC value should offer a manual-entry editor.
     uint8_t connected_vehicle_id = 0;
     bool connected_vehicle_id_known = false;
 
@@ -87,12 +86,10 @@ struct GlobalStatus {
     float battery_power_w = 0;
     float battery_soc_percent = -1;   // -1 = no battery configured
     // "Verbraucher"/"Zähler": sum of direct children of the grid root (counter id 1,
-    // auto-discovered via openWB's own counter hierarchy topic, see openwb_mqtt.cpp) whose
-    // home-consumption flag — their own explicit config/is_home_consumption_{consumer,
-    // counter} value, or the grid root's own effective flag when theirs is "auto" — resolves
-    // to NOT home consumption. A child resolving TO home consumption is already counted
-    // inside home_consumption_w (openWB's own calculation includes it there), so it's
-    // deliberately excluded here to avoid double-counting it against that total.
+    // auto-discovered via openWB's own counter hierarchy topic) whose home-consumption
+    // flag resolves to NOT home consumption. A child resolving TO home consumption is
+    // already counted inside home_consumption_w, so it's excluded here to avoid
+    // double-counting.
     float consumer_power_w = 0;       // "Verbraucher" (other switchable consumer devices)
     float home_consumption_w = 0;     // "Hausverbrauch" (unmeasured household base load)
     float meter_power_w = 0;          // "Zähler" (extra sub-meters beyond the grid root)

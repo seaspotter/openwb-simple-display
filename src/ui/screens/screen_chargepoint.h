@@ -13,8 +13,7 @@ lv_obj_t* CreateChargepointCard(lv_obj_t* parent, uint8_t chargepoint_id);
 void RefreshChargepointCard(lv_obj_t* card, const openwb::ChargepointStatus& status);
 
 // Attaches `cb` (LV_EVENT_CLICKED) to a tap on `card`'s name/icon — the multi-chargepoint
-// pager's tap-to-advance, as an alternative to swiping. Relies on the header row being
-// `card`'s first child.
+// pager's tap-to-advance, as an alternative to swiping.
 void SetNameTapCallback(lv_obj_t* card, lv_event_cb_t cb, void* user_data);
 
 // Screenshot/documentation tool only (see src/sim/screenshot_main.cpp) — opens the

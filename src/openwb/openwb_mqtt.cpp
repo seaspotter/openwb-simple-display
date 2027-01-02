@@ -45,49 +45,36 @@ PubSubClient g_mqtt;
 // Auto-discovers any extra sub-counter ("Zähler") or consumer ("Verbraucher") beyond the
 // grid root via openWB's own counter hierarchy topic, instead of requiring the user to
 // configure an id. The hierarchy can nest arbitrarily deep server-side
-// (control/counter_all/counter_all.py recurses into every child counter's own children —
-// confirmed directly against that source, not guessed) — a real user's switchable
-// consumers turned out to be wired behind a sub-distribution counter, one level below the
-// root, which this project didn't see at all until this fix (it only ever subscribed to
-// direct-child topics). g_tree_nodes below tracks the whole discovered tree up to
-// kMaxHierarchyDepth, so EnsureExtra*Discovered() below fires at any depth, not just 1.
+// (control/counter_all/counter_all.py recurses into every child counter's own children) —
+// a real user's switchable consumers turned out to be wired behind a sub-distribution
+// counter, one level below the root. g_tree_nodes below tracks the whole discovered tree
+// up to kMaxHierarchyDepth, so EnsureExtra*Discovered() fires at any depth, not just 1.
 //
 // A discovered extra counter that itself has children (a sub-distribution counter, not a
 // leaf meter) gets openWB's own "local_power" treatment too — SumTrackedChildrenPower
 // subtracts its direct children's power from its own raw `get/power` before classifying
-// it, mirroring control/counter_all/counter_all.py::_get_local_power_from_counter, so
-// nested power isn't counted once in the child and again in the parent. One residual gap:
-// a child that's a *discovered-but-not-configured* chargepoint has no power this project
-// ever learns (SubscribeChargepointName is the only topic fetched for one of those, by
-// design — see EnsureChargepointDiscovered), so it can't be subtracted; ExtraComponentDiag's
-// `local_power_uncertain` surfaces exactly that case instead of silently producing a wrong
-// number with no way to tell why.
+// it, mirroring control/counter_all/counter_all.py::_get_local_power_from_counter. One
+// residual gap: a *discovered-but-not-configured* chargepoint child has no power this
+// project ever learns, so it can't be subtracted; ExtraComponentDiag's
+// `local_power_uncertain` surfaces exactly that case.
 //
 // Each discovered node's power is only ever added to Verbraucher/Zähler if its effective
-// home-consumption flag resolves to NOT home consumption — confirmed by reading openWB's
-// own calculation (control/counter_all/counter_all.py::_calc_home_consumption_from_counter)
-// and its web frontend's independent re-derivation of the same thing
-// (web_themes/koala/source/src/stores/mqtt-store.ts::homeConsumptionAssignment): a node
-// flagged (explicitly, or via "auto" inheriting its effective parent's flag, resolved all
-// the way up to the root — see ResolveEffectiveFlag) AS home consumption is already
-// included inside home_consumption_w by openWB itself, so adding it again here would
-// double-count it.
+// home-consumption flag (explicit, or "auto" resolved up to the root — see
+// ResolveEffectiveFlag) resolves to NOT home consumption — a node resolving TO home
+// consumption is already included inside home_consumption_w by openWB itself.
 constexpr char kHierarchyChildPrefix[] = "openWB/simpleAPI/counter/get/hierarchy/1/children/";
 // The hierarchy list's own first (and only) entry is the grid root itself — same positional
 // "1" as kHierarchyChildPrefix, just without "/children/" after it. This is the ONLY way to
-// learn the root counter's real openWB id: openWB assigns ids by configuration order, not by
-// role, so the grid/EVU root is not guaranteed to be id 1 (confirmed live against a real
-// install: control/counter_all/counter_all.py's own get_id_evu_counter() reads
-// hierarchy[0]['id'] for exactly this reason, rather than assuming a fixed value — an earlier
-// version of this file assumed 1, which silently read a different, unrelated component's
-// config on that install instead of the grid root's).
+// learn the root counter's real openWB id: openWB assigns ids by configuration order, not
+// by role, so the grid/EVU root is not guaranteed to be id 1 (control/counter_all/
+// counter_all.py's own get_id_evu_counter() reads hierarchy[0]['id'] for exactly this
+// reason, rather than assuming a fixed value).
 constexpr char kHierarchyRootIdTopic[] = "openWB/simpleAPI/counter/get/hierarchy/1/id";
 // Every counter/consumer/chargepoint node openWB's hierarchy tree can report, at any
-// nesting depth (see ParseHierarchyChildPath/kMaxHierarchyDepth). Previously 16 (flat,
-// depth-1-only), then 32 — which a real install's full hierarchy (5 chargepoints, 4
-// inverters, 1 battery, 2 counters, 27 consumers = 39 nodes, confirmed live) already
-// exceeded: FindOrAddTreeNodeByPath silently drops whatever doesn't fit once full, so that
-// install was *already* losing nodes to this cap, not just hypothetically close to it.
+// nesting depth (see ParseHierarchyChildPath/kMaxHierarchyDepth). A real install's full
+// hierarchy (5 chargepoints, 4 inverters, 1 battery, 2 counters, 27 consumers = 39 nodes)
+// already exceeded a prior, smaller cap: FindOrAddTreeNodeByPath silently drops whatever
+// doesn't fit once full, so sized with real headroom above that.
 constexpr uint8_t kMaxTreeNodes = 64;
 constexpr uint8_t kMaxExtraCounters = kMaxTreeNodes;
 constexpr uint8_t kMaxExtraConsumers = kMaxTreeNodes;
@@ -178,18 +165,15 @@ openwb::DiscoveredVehicle g_discovered_vehicles[kMaxDiscoveredVehicles];
 uint8_t g_discovered_vehicle_count = 0;
 
 // `component` is "counter" or "consumer", `flag_field` the matching
-// is_home_consumption_{counter,consumer} config key — see ExtraComponent's comment for why
-// this is one parameterized function instead of two copies. Sized for the longest real
-// topic this builds: "openWB/simpleAPI/consumer/255/config/is_home_consumption_consumer"
-// is 65 chars + NUL; a tighter buffer previously truncated it for 2+ digit ids, silently
-// subscribing to a topic the broker never publishes.
+// is_home_consumption_{counter,consumer} config key — one parameterized function instead
+// of two copies (see ExtraComponent's comment). Sized for the longest real topic this
+// builds: "openWB/simpleAPI/consumer/255/config/is_home_consumption_consumer" is 65
+// chars + NUL.
 //
 // Raw openWB never gives is_home_consumption_consumer its own topic (it's one key in the
 // consumer's whole config JSON blob) — but simpleAPI's generic mirror expands any JSON
-// object value into per-key sub-topics, so it IS individually addressable here even though
-// it isn't on the raw, non-simpleAPI broker (confirmed by reading simpleAPI_mqtt.py's
-// `_expand_value_to_topics` and consumer_data.py's `ConsumerConfig`, which carries no
-// per-field topic metadata of its own, unlike the counter equivalent).
+// object value into per-key sub-topics, so it IS individually addressable here (see
+// simpleAPI_mqtt.py's `_expand_value_to_topics`).
 void SubscribeExtraComponent(const char* component, const char* flag_field, uint8_t id) {
     char topic[80];
     snprintf(topic, sizeof(topic), "openWB/simpleAPI/%s/%u/get/power", component, id);
@@ -254,9 +238,7 @@ HcFlag OwnFlagForNode(const TreeNode& node) {
 // Resolves whichever node sits at `path` into a final kHome/kNotHome verdict — never
 // kAuto — by walking the ancestor chain up to the grid root. Mirrors openWB's own
 // recursion (control/counter_all/counter_all.py::_get_is_home_consumption/
-// _get_is_home_consumption_consumer) instead of this project's previous shortcut of
-// always resolving "auto" straight against the root, which only happened to be correct
-// for depth-1 nodes (where the root IS the immediate parent).
+// _get_is_home_consumption_consumer).
 HcFlag ResolveEffectiveFlag(const uint8_t* path, uint8_t path_len) {
     if (path_len == 0) {
         // Conceptually the grid root itself: no parent to inherit from, so its own "auto"
@@ -389,11 +371,10 @@ void HandleVehicleNameMessage(uint8_t id, const char* name) {
 }
 
 // openWB/vehicle/<id>/soc_module/config's payload is a JSON object ({"type": "manual" |
-// null | a real API module's own name, "configuration": {...}}), unlike the plain-string
-// name topic above — same find-or-add-then-update shape as HandleVehicleNameMessage,
-// just updating soc_is_manual instead of name. A message for a vehicle not yet seen via
-// the name topic is still recorded (under a placeholder empty name, filled in once/if
-// that topic arrives too) rather than dropped — the two topics can arrive in either order.
+// null | a real API module's own name, ...}), unlike the plain-string name topic above —
+// same find-or-add-then-update shape as HandleVehicleNameMessage. A vehicle not yet seen
+// via the name topic is still recorded here (placeholder empty name) since the two
+// topics can arrive in either order.
 void HandleVehicleSocModuleMessage(uint8_t id, const char* payload) {
     JsonDocument doc;
     if (deserializeJson(doc, payload) != DeserializationError::Ok) return;
@@ -419,16 +400,13 @@ int SlotForChargepointId(uint8_t id);
 
 // Sums the power of every immediate child of `path` that this project already tracks,
 // converting a counter's raw `power` into openWB's own "local_power" (power minus the
-// portion already accounted for by its own direct children) before classifying it — see
-// kHierarchyChildPrefix's own comment. Only meaningful for counters: openWB never applies
-// this subtraction to a consumer's own power (control/counter_all/counter_all.py's
-// _get_local_power_from_counter is only ever called for counter-type nodes). A node with
-// no children sums to 0, leaving the caller's power untouched — safe to call unconditionally
-// rather than gating on "does this node have children" first. Sets *any_unknown when at
-// least one child's contribution couldn't be subtracted (a discovered-but-not-configured
-// chargepoint, or a child whose first get/power message hasn't arrived yet), so the caller
-// can surface that as a residual, now-visible uncertainty instead of a silently wrong
-// number.
+// portion already accounted for by its own direct children) before classifying it. Only
+// meaningful for counters: openWB never applies this subtraction to a consumer's own
+// power. A node with no children sums to 0, leaving the caller's power untouched. Sets
+// *any_unknown when at least one child's contribution couldn't be subtracted (a
+// discovered-but-not-configured chargepoint, or a child whose first get/power message
+// hasn't arrived yet), so the caller can surface that as a residual uncertainty instead
+// of a silently wrong number.
 float SumTrackedChildrenPower(const uint8_t* path, uint8_t path_len, bool* any_unknown) {
     float sum = 0;
     *any_unknown = false;
@@ -716,11 +694,10 @@ void HandleConnectedVehicleInfoMessage(uint8_t id, const char* payload) {
 // writes to when it applies an external command — reading from here directly mirrors in
 // milliseconds (confirmed live: ~5ms for chargemode), instead of waiting for openWB's own
 // control loop to next reconcile the simpleAPI GET-mirror topics (confirmed 3+ seconds
-// behind, twice, for chargemode). Same applies to every per-mode setting nested in this
-// same blob, so all of them are extracted here too for the settings popup. We never
-// publish to this topic ourselves — doing a read-merge-write against the full blob from
-// this device would risk corrupting unrelated settings (time_charging plans, other
-// modes' parameters, etc.) if anything failed to round-trip exactly; writes stay on
+// behind for chargemode). Same applies to every per-mode setting nested in this same
+// blob, so all of them are extracted here too for the settings popup. We never publish
+// to this topic ourselves — a read-merge-write against the full blob would risk
+// corrupting unrelated settings if anything failed to round-trip exactly; writes stay on
 // simpleAPI (openwb_mqtt.h's SetInstantLimit*/SetPvLimit*/SetMaxPriceEcoCt).
 void HandleChargeTemplateMessage(uint8_t id, const char* payload) {
     int slot = SlotForChargepointId(id);
@@ -886,14 +863,12 @@ void Subscribe() {
     // id message above arrives.
     if (g_root_counter_id_known) g_mqtt.subscribe(g_root_flag_topic);
     // A single multi-level wildcard (instead of two single-level "+/id"/"+/type" ones) is
-    // what actually lets this project see nodes nested behind a sub-distribution counter —
-    // "+" only ever matches exactly one topic level, so the previous subscriptions could
-    // never have matched a grandchild's topic in the first place, with no error on either
-    // side (a subscription that matches nothing looks identical to a broker that's quiet).
-    // Checked and logged here specifically (unlike every other subscribe() call in this
-    // function) because a broker ACL permissive enough for the old, narrower "+/id"/"+/type"
-    // filters could still reject this broader one outright — the exact same "looks healthy,
-    // discovers nothing" failure mode this whole fix is trying to make diagnosable.
+    // what lets this project see nodes nested behind a sub-distribution counter — "+"
+    // only matches exactly one topic level, so narrower subscriptions could never match a
+    // grandchild's topic. Checked and logged here specifically (unlike every other
+    // subscribe() call in this function) because a broker ACL permissive enough for a
+    // narrower filter could still reject this broader one outright, with no MQTT-level
+    // error either way.
     if (!g_mqtt.subscribe("openWB/simpleAPI/counter/get/hierarchy/1/children/#")) {
         util::LogWarn(kTag, "hierarchy subscribe failed (broker ACL?) — nested counters/consumers won't be discovered");
     }
@@ -906,8 +881,7 @@ void Subscribe() {
     for (uint8_t i = 0; i < cfg.chargepoint_count && i < config::AppConfig::kMaxChargepoints; ++i) {
         SubscribeChargepointTopics(config::GetChargepointId(cfg, i));
     }
-    // See Loop()'s retry — a fresh burst starts each slot's budget over, same reasoning as
-    // g_graph_chunk_retries_left above.
+    // See Loop()'s retry — a fresh burst starts each slot's budget over.
     for (uint8_t i = 0; i < config::AppConfig::kMaxChargepoints; ++i) {
         g_chargepoint_subscribe_retries_left[i] = kChargepointSubscribeMaxRetries;
     }
@@ -930,14 +904,12 @@ bool Connect() {
     g_mqtt.setServer(cfg.mqtt_host, cfg.mqtt_port);
     g_mqtt.setCallback(OnMessage);
     g_mqtt.setBufferSize(kMqttBufferSize);
-    // PubSubClient's default socketTimeout is 15s; its own blocking read loop
-    // (readByte's while(!available()) yield();) only cooperatively yields, which doesn't
-    // reliably let CPU 0's idle task run under this project's 5s task watchdog
-    // (CONFIG_ESP_TASK_WDT_TIMEOUT_S) — confirmed live: a slow-to-answer socket during
-    // the post-connect subscribe burst tripped it and rebooted the device. 4s here still
-    // leaves a watchdog-safe margin while giving connect()'s CONNACK read real broker
-    // latency slack; tightened further to 2s below, just for the subscribe burst that
-    // actually crashed, once the connection is up.
+    // PubSubClient's default socketTimeout is 15s; its blocking read loop only
+    // cooperatively yields, which doesn't reliably let CPU 0's idle task run under this
+    // project's 5s task watchdog — a slow-to-answer socket during the post-connect
+    // subscribe burst once tripped it and rebooted the device. 4s leaves a watchdog-safe
+    // margin while still giving connect()'s CONNACK read real broker latency slack;
+    // tightened further to 2s below, just for the subscribe burst, once connected.
     g_mqtt.setSocketTimeout(4);
 
     char client_id[48]; // device_name (<=31 chars) + '-' + 8 hex chars + NUL
@@ -990,12 +962,9 @@ void Loop() {
     // configured, one never went valid for the rest of the session while the other worked
     // fine, with no reconnect or error anywhere in the log. openWB republishes a
     // chargepoint's retained state on every fresh SUBSCRIBE, so re-asking for whichever
-    // configured chargepoint hasn't gone valid yet, every
-    // kChargepointSubscribeRetryIntervalMs, self-heals this the same way as the vehicle-name
-    // retry above. Bounded per chargepoint, like the graph-chunk retry: a misconfigured id
-    // that doesn't exist on the openWB side would otherwise retry forever. Not under
-    // ARDUINO_ESP32P4_DEV — the lost-subscribe-packet mechanism isn't specific to this
-    // board's hosted WiFi, just more likely on it.
+    // configured chargepoint hasn't gone valid yet, every kChargepointSubscribeRetryIntervalMs,
+    // self-heals this. Bounded per chargepoint: a misconfigured id that doesn't exist on
+    // the openWB side would otherwise retry forever.
     constexpr uint32_t kChargepointSubscribeRetryIntervalMs = 15000;
     if (now_ms - g_last_chargepoint_subscribe_retry_ms >= kChargepointSubscribeRetryIntervalMs) {
         g_last_chargepoint_subscribe_retry_ms = now_ms;
@@ -1009,10 +978,9 @@ void Loop() {
     }
     // Same lost-subscribe-packet mechanism, but for the one topic almost everything else in
     // this file depends on (chargepoint/counter/consumer discovery, home-consumption
-    // totals) — reproduced live sitting unknown for minutes on a stable connection while
-    // this board's weak RSSI kept dropping it. Every openWB install has a root counter, so
-    // unlike the chargepoint retry this isn't gated on config; it just stops once learned
-    // (g_root_counter_id_known never resets once true).
+    // totals). Every openWB install has a root counter, so unlike the chargepoint retry
+    // this isn't gated on config; it just stops once learned (g_root_counter_id_known
+    // never resets once true).
     constexpr uint32_t kHierarchyRootIdRetryIntervalMs = 15000;
     if (!g_root_counter_id_known && g_hierarchy_root_id_retries_left > 0 &&
         now_ms - g_last_hierarchy_root_id_retry_ms >= kHierarchyRootIdRetryIntervalMs) {

@@ -12,8 +12,8 @@ struct SunTimes {
 };
 
 // `day_of_year` is 1-365/366 (January 1st == 1). `utc_offset_hours` should include DST
-// (e.g. +1 for CET, +2 for CEST) — on this project, read it from a TZ-configured
-// struct tm's tm_gmtoff (see time_sync.cpp), not hardcoded, so DST is handled for free.
+// (e.g. +1 for CET, +2 for CEST) — see lvgl_port.cpp's caller for how it derives this
+// from tm_isdst (tm_gmtoff isn't available in this toolchain's libc).
 SunTimes CalculateSunTimes(int day_of_year, double lat_deg, double lon_deg, double utc_offset_hours);
 
 // True if `current_hour`:`current_minute` falls inside the dark period that runs from

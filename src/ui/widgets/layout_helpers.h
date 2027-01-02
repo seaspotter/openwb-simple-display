@@ -6,15 +6,10 @@
 
 namespace widgets {
 
-// Paired constants for a row of small icon-only touch controls (status bar, chargepoint
-// card header): kIconClickAreaPad grows each icon's clickable area well beyond its small
-// visible glyph (helps most right at a screen edge/corner, where a capacitive panel's
-// touch accuracy is typically weakest), while kIconRowGap keeps adjacent icons far enough
-// apart that two enlarged areas can't reach into each other — LVGL resolves an overlap by
-// z-order, not by which icon a tap is actually over, so without this gap a tap meant for
-// one icon could silently land on its neighbor instead. Kept with real margin
-// (2 * kIconClickAreaPad well under kIconRowGap) rather than an exact fit, since these two
-// numbers only protect each other as long as nobody tunes one without the other.
+// kIconClickAreaPad grows each small icon's clickable area beyond its visible glyph.
+// kIconRowGap keeps neighboring icons far enough apart that two enlarged areas can't
+// overlap — LVGL resolves an overlap by z-order, not by which icon the tap is actually
+// over, so a tap meant for one icon could otherwise land on its neighbor.
 inline constexpr int32_t kIconClickAreaPad = 9;
 inline constexpr int32_t kIconRowGap = 20;
 

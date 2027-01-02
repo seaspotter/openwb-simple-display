@@ -33,12 +33,10 @@ uint32_t RandomFlyoverIntervalMs() {
     return kMinFlyoverIntervalMs + static_cast<uint32_t>(rand()) % (kMaxFlyoverIntervalMs - kMinFlyoverIntervalMs);
 }
 
-// Keyed by the real MQTT chargepoint id (not a per-widget field) and kept at file scope so
-// the pacing survives a ShowStatusScreen() rebuild — ApplyDarkModeSchedule/
-// ApplySeasonalDecorSchedule (lvgl_port.cpp) can rebuild the whole screen (and every
-// ChargepointCardWidgets with it) mid-charge on their own 30s schedule tick; without this,
-// that rebuild would silently reset per-widget pacing state and fire an out-of-schedule
-// flyover the moment it next refreshes.
+// Keyed by the real MQTT chargepoint id, not a per-widget field, and kept at file scope
+// so the pacing survives a ShowStatusScreen() rebuild — lvgl_port.cpp's dark-mode/seasonal
+// schedule checks can rebuild the whole screen (and every ChargepointCardWidgets with it)
+// mid-charge, which would otherwise reset pacing and fire an out-of-schedule flyover.
 struct FlyoverPacing {
     uint8_t chargepoint_id = 0; // 0 = unused slot; openWB chargepoint ids start at 1
     bool was_charging = false;
@@ -68,9 +66,9 @@ FlyoverPacing& PacingFor(uint8_t chargepoint_id) {
 struct ChargepointCardWidgets {
     uint8_t chargepoint_id;
 
-    // Looked up by SetNameTapCallback — not safe to assume it's card's child index 0
-    // anymore now that AddCardBackgroundTree sends its own image to the back (index 0)
-    // of the card's z-order.
+    // Looked up by SetNameTapCallback — not safe to assume it's card's child index 0,
+    // since AddCardBackgroundDecor sends its own image to the back (index 0) of the
+    // card's z-order.
     lv_obj_t* header_row;
     lv_obj_t* name_label;
     lv_obj_t* lock_icon_label;
@@ -746,10 +744,9 @@ lv_obj_t* CreateChargepointCard(lv_obj_t* parent, uint8_t chargepoint_id) {
     lv_obj_set_style_text_color(widgets->status_box_label, colors.text, LV_PART_MAIN);
     lv_label_set_text(widgets->status_box_label, "-");
 
-    // Connected vehicle + SoC. A bit more breathing room than the card's own uniform
-    // 10px inter-section gap (per the user's own ask) — both rows here are now tap
-    // targets (vehicle picker, manual-SoC editor), so a little extra space helps them
-    // read as separate from the status box above and the mode switch below.
+    // Connected vehicle + SoC — both rows here are tap targets (vehicle picker,
+    // manual-SoC editor), so a little extra vertical space helps them read as separate
+    // from the status box above and the mode switch below.
     lv_obj_t* vehicle_row = lv_obj_create(card);
     lv_obj_set_style_bg_opa(vehicle_row, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(vehicle_row, 0, LV_PART_MAIN);

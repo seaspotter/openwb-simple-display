@@ -39,14 +39,11 @@ void MoveDotTo(int32_t x, int32_t y) {
 }
 
 // Re-applies whatever's currently saved (including a result just written by this wizard)
-// and restores the rotation that was active before calibration started — the wizard
-// itself always runs at rotation 0 (see ShowTouchCalibrationScreen) regardless of what's
-// configured, so raw taps line up 1:1 with the on-screen target pixels. Goes through the
-// same saved-calibration-or-auto-scale branch as boot (see
-// board::ApplyCalibrationOrAutoScale) rather than unconditionally re-applying
-// touch_scale_*/touch_offset_*, since those are meaningless identity defaults on a
-// device that's never completed the wizard — an aborted (timed-out or invalid-tap) run
-// here must restore whichever of the two was actually active before it started.
+// and restores the rotation that was active before calibration started (the wizard
+// itself always runs at rotation 0, see ShowTouchCalibrationScreen). Goes through the
+// same saved-calibration-or-auto-scale branch as boot (board::ApplyCalibrationOrAutoScale)
+// rather than unconditionally re-applying touch_scale_*/touch_offset_*, since those are
+// meaningless identity defaults on a device that's never completed the wizard.
 void ReturnToStatus() {
     if (g_timer != nullptr) {
         lv_timer_del(g_timer);
@@ -67,12 +64,9 @@ void FinishWithRawPointB(int32_t raw_bx, int32_t raw_by) {
     int32_t raw_dy = raw_by - g_raw_ay;
     // Only guards against the two taps landing on (almost) the same raw point, which
     // would make the scale below blow up or divide by zero — not against a negative
-    // delta. A touch controller mirrored on one axis relative to the panel is a real,
-    // if less common, assembly fault, and the scale/offset formula below already handles
-    // it correctly (dividing by a negative raw_d yields a negative scale, which is
-    // exactly the correct inverted transform) — rejecting negative deltas outright would
-    // make this wizard unable to ever calibrate exactly the kind of misaligned unit it
-    // exists for.
+    // delta. A touch controller mirrored on one axis relative to the panel is a real
+    // assembly fault, and dividing by a negative raw_d below yields a negative scale,
+    // which is exactly the correct inverted transform for that case.
     bool valid = (raw_dx > 10 || raw_dx < -10) && (raw_dy > 10 || raw_dy < -10);
     if (valid) {
         float scale_x = static_cast<float>(g_target_bx - g_target_ax) / static_cast<float>(raw_dx);

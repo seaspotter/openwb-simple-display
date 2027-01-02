@@ -131,16 +131,13 @@ void FetchManifestTaskBody(void* arg) {
     vTaskDelete(nullptr);
 }
 
-// The TLS handshake (mbedTLS certificate-chain verification, RSA/ECC math) is
-// CPU-bound for long enough, under a weak WiFi link's retries, to starve core 0's own
-// watchdog-monitored idle task — reproduced live (task_wdt reset, twice in a row, right
-// after pressing "Auf Update prüfen"). Unlike InstallTaskBody (which already yields
-// between downloaded chunks — see its own comment — but stays pinned to core 0 for the
-// flash-write side), this fetch has no chunks to yield between: the handshake itself is
-// one unbroken blocking call. Moving it to core 1 sidesteps the problem entirely, since
-// this project's sdkconfig only watches core 0's idle task
-// (CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1 is not set) — the calling task just blocks on
-// a semaphore, which is a genuine FreeRTOS wait and doesn't itself risk starving anything.
+// The TLS handshake (mbedTLS certificate-chain verification, RSA/ECC math) is CPU-bound
+// for long enough, under a weak WiFi link's retries, to starve core 0's own
+// watchdog-monitored idle task — reproduced live (task_wdt reset right after pressing
+// "Auf Update prüfen"). Unlike InstallTaskBody (which yields between downloaded chunks),
+// this fetch has no chunks to yield between — the handshake is one unbroken blocking
+// call. Moving it to core 1 sidesteps the problem, since this project's sdkconfig only
+// watches core 0's idle task (CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1 is not set).
 bool FetchManifest(const char* url, Manifest& out, void (*on_wait_tick)()) {
     auto* args = new FetchManifestTaskArgs();
     strlcpy(args->url, url, sizeof(args->url));
@@ -157,15 +154,14 @@ bool FetchManifest(const char* url, Manifest& out, void (*on_wait_tick)()) {
         return false;
     }
 
-    // The worker's three blocking phases (TCP connect, TLS handshake, GET/response read —
-    // see FetchManifestBlocking) each get their own kFetchTimeoutSeconds cap but run
-    // sequentially, so the worker can legitimately take their full sum on a slow link, not
-    // just one kFetchTimeoutSeconds (pr_agent caught this: the wait here used to cover
-    // only one phase, so a legitimately-slow-but-still-succeeding fetch could get reported
-    // as "timed out" while the worker kept running — and a user retrying in response would
-    // start a second TLS context alongside the still-live first one). ×3 for the phases,
-    // plus a comfortable margin past that, so this expiring at all means something inside
-    // the TLS stack itself hung past its own timeout setting.
+    // The worker's three blocking phases (TCP connect, TLS handshake, GET/response read)
+    // each get their own kFetchTimeoutSeconds cap but run sequentially, so the worker can
+    // legitimately take their full sum on a slow link, not just one kFetchTimeoutSeconds
+    // — the wait here must cover all three, or a legitimately-slow-but-still-succeeding
+    // fetch could get reported as "timed out" while the worker kept running, and a user
+    // retrying would start a second TLS context alongside the still-live first one. ×3
+    // for the phases, plus a margin past that, so this expiring at all means something
+    // inside the TLS stack itself hung past its own timeout setting.
     // Polled in short slices (rather than one long xSemaphoreTake) so on_wait_tick gets a
     // chance to run throughout — net_task.cpp passes its own openwb::mqtt::Loop here, since
     // this wait would otherwise starve MQTT's keepalive for the same minutes-long stretch.
@@ -398,14 +394,11 @@ bool DownloadVerifyAndFlash(const char* url, const char* sha256_hex, const char*
 }
 
 // Runs on its own dedicated task (see StartInstall) — never on the caller's task.
-// Downloading ~1.6MB and writing it to flash takes anywhere from several seconds to
-// over a minute depending on WiFi throughput; running that inline on the calling task
-// (the UI task for an on-device install, the web server's request-handling task for a
-// web-triggered one) blocked rendering/networking for the whole operation and, worse,
-// left a real window where a reset before Update.end() committed the new boot partition
-// would silently leave the device on its old firmware with no error shown — the
-// confirmed cause of a report where neither of two prior releases ever actually landed
-// despite "Installation läuft" being shown.
+// Downloading ~1.6MB and writing it to flash takes anywhere from several seconds to over
+// a minute depending on WiFi throughput; running that inline on the calling task would
+// block rendering/networking for the whole operation and leave a real window where a
+// reset before Update.end() committed the new boot partition would silently leave the
+// device on its old firmware with no error shown.
 void InstallTaskBody(void* /*param*/) {
     auto fail = [](const char* reason) {
         strlcpy(g_install_failure_reason, reason, sizeof(g_install_failure_reason));
@@ -476,10 +469,7 @@ InstallResult StartInstall(bool force) {
     // Intentionally NOT ShouldAttemptAutomaticInstall() here — that also refuses within
     // ~5 minutes of any touch, which is exactly what just happened to reach this button
     // (tapping "Installieren" is itself a touch). That idle check only makes sense for
-    // the automatic background check in net_task.cpp, not for an explicit manual
-    // install — using it here meant a manual install always reported "charging_active"
-    // on the first attempt even with nothing charging, forcing the force-confirm path
-    // every single time.
+    // the automatic background check in net_task.cpp.
     if (!force && state::State().AnyChargepointCharging()) {
         strlcpy(result.reason, "charging_active", sizeof(result.reason));
         return result;

@@ -47,13 +47,10 @@ void Provision() {
     // Only the AP/portal path needs anything done here: wifi_ssid can only have actually
     // changed if the portal just ran, and only that path needs a fresh reboot afterward
     // (it leaves WiFiManager's own captive-portal web server and DNS redirect running,
-    // which would otherwise fight the real web server — web/web_server.cpp — for port
-    // 80). A plain reconnect using already-saved credentials changed nothing and never
-    // opened either, so it's important this NOT fall into an NVS write on every single
-    // boot — an unconditional config::Store().Update() here previously did exactly that,
-    // turning an occasional write into one on every power-cycle for the device's whole
-    // life (an NVS commit briefly halts both CPU cores — see app_state.h's own comment
-    // on this exact cost elsewhere).
+    // which would otherwise fight the real web server for port 80). Gating this on
+    // IsProvisioningActive() matters: an unconditional config::Store().Update() here
+    // would turn a plain reconnect with already-saved credentials into an NVS write on
+    // every single boot for the device's whole life.
     if (state::State().IsProvisioningActive()) {
         config::Store().Update(
             [](config::AppConfig& c) { strlcpy(c.wifi_ssid, WiFi.SSID().c_str(), sizeof(c.wifi_ssid)); });

@@ -131,44 +131,25 @@ void EnsureTouchEventHooked() {
             g_original_read_cb = lv_indev_get_read_cb(indev);
             lv_indev_set_read_cb(indev, CalibratedReadCb);
 
-            // On some units, the GT911 reports a bogus "native resolution" (a separate,
-            // read-only area from its actual sensing config — see gt911_auto_scale.h)
-            // that makes esp_touch_gt911.c install its own process_coordinates rescale:
-            // raw_x * panel_width / reported_width, via integer division. That throws
-            // away precision (raw_x can only land on one of panel_width/reported_width's
-            // worth of distinct buckets afterward) before gt911_auto_scale.cpp's
-            // compensating multiply ever sees it — the multiply corrects the average
-            // position back, but can't recover what the integer divide already rounded
-            // away. Clearing it here, in our own code rather than patching the vendored
-            // file, means raw coordinates reach LVGL unmodified instead.
-            //
-            // Only safe to do when the chip's *actual* sensing output (X/Y_Output_Max —
-            // writable config, not the bogus read-only resolution field above) already
+            // On some units, the GT911 reports a bogus "native resolution" that makes
+            // esp_touch_gt911.c install its own process_coordinates rescale (see
+            // gt911_auto_scale.h for why that loses precision). Clearing it here, rather
+            // than patching the vendored file, lets raw coordinates reach LVGL unmodified
+            // — but only when the chip's actual sensing output (X/Y_Output_Max) already
             // matches the panel, confirmed per-unit via ReadGt911Diag() rather than
-            // assumed: a unit whose real sensing area genuinely differs from the panel
-            // still needs process_coordinates' correction (even if, on this chip
-            // revision, it has to derive its ratio from the same bogus register — that's
-            // this vendored library's problem to fix, not a regression this introduces).
-            // Falls back to leaving the vendored correction in place — today's unchanged
-            // behavior — if the diag read fails for any reason, rather than guessing.
-            // config_read_ok, not read_ok: this only needs X/Y_Output_Max, from the
-            // config-block read — read_ok would also require the separate resolution
-            // read (irrelevant here) to have succeeded, needlessly leaving the vendored
-            // correction active on nothing more than a transient failure of a read this
-            // check doesn't even use.
+            // assumed. Falls back to leaving the vendored correction in place if the diag
+            // read fails.
+            // config_read_ok, not read_ok: this only needs X/Y_Output_Max — the
+            // (irrelevant) resolution read's own failure shouldn't also block this.
             Gt911Diag diag = ReadGt911Diag();
             bool native_output_matches_panel =
                 diag.config_read_ok && diag.x_output_max == kLcdWidth && diag.y_output_max == kLcdHeight;
             if (native_output_matches_panel) {
                 esp_lcd_touch_handle_t touch_handle =
                     static_cast<esp_lcd_touch_handle_t>(lv_indev_get_user_data(indev));
-                // Only report a rescale as having been "disabled" if one was actually
-                // active to begin with — on a unit whose bogus resolution field never
-                // mismatched the panel in the first place, esp_touch_gt911.c never
-                // installed process_coordinates, so there's nothing here to remove and
-                // nothing about this unit's coordinate space has ever changed. Setting
-                // the flag anyway would make ApplyCalibrationOrAutoScale() wrongly
-                // distrust that unit's perfectly valid saved calibration.
+                // Only report a rescale as disabled if one was actually active — otherwise
+                // ApplyCalibrationOrAutoScale() would wrongly distrust a valid saved
+                // calibration on a unit that never needed correcting.
                 if (touch_handle != nullptr && touch_handle->config.process_coordinates != nullptr) {
                     touch_handle->config.process_coordinates = nullptr;
                     g_gt911_rescale_disabled = true;

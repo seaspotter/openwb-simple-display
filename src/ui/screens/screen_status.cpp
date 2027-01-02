@@ -35,11 +35,10 @@ std::vector<lv_obj_t*> g_chargepoint_cards;
 lv_timer_t* g_refresh_timer = nullptr;
 
 // A fresh device defaults to chargepoint_ids={1,0,0,0} (see app_config.h), which almost
-// never matches a real install — the cards just sit empty ("Kein Fahrzeug bekannt")
-// with no indication why. If MQTT is connected but none of the configured IDs have ever
-// produced valid data after a grace period, this shows a one-time hint pointing at the
-// web UI instead of leaving the person to guess. Both reset in ShowStatusScreen so a
-// reboot after fixing the IDs gets a fresh grace period and can hint again if still wrong.
+// never matches a real install — the cards just sit empty with no indication why. If MQTT
+// is connected but none of the configured IDs produced valid data after a grace period,
+// show a one-time hint pointing at the web UI. Both reset in ShowStatusScreen so a reboot
+// after fixing the IDs gets a fresh grace period.
 constexpr uint32_t kNoDataHintGraceMs = 10000;
 uint32_t g_status_screen_shown_at_ms = 0;
 bool g_shown_no_data_hint = false;
@@ -48,14 +47,11 @@ bool g_shown_no_data_hint = false;
 lv_obj_t* g_pager = nullptr;
 
 // Auto-jumps the pager to whichever configured chargepoint just got activity (plugged
-// in, or started/stopped charging), so a swipe isn't needed to notice it — unless the
-// pager was just navigated manually (see kAutoJumpNavGuardMs), so it doesn't yank the
-// view away from someone mid-navigation. Needs one tick of real (cp.valid) data per
-// chargepoint to seed g_prev_plugged/g_prev_charging before it can tell a real transition
-// from "this chargepoint's first MQTT message just hasn't arrived yet" — seeded
-// per-chargepoint, not globally, since different chargepoints' first messages can arrive
-// on different ticks; a single shared flag would let an early arrival seed the check for
-// a chargepoint whose own first (possibly already-charging) data hasn't landed yet.
+// in, or started/stopped charging), unless the pager was just navigated manually (see
+// kAutoJumpNavGuardMs). Needs one tick of real (cp.valid) data per chargepoint to seed
+// g_prev_plugged/g_prev_charging before it can tell a real transition from "this
+// chargepoint's first MQTT message just hasn't arrived yet" — seeded per-chargepoint
+// since different chargepoints' first messages can arrive on different ticks.
 constexpr uint32_t kAutoJumpNavGuardMs = 60000;
 bool g_seeded[config::AppConfig::kMaxChargepoints] = {};
 bool g_prev_plugged[config::AppConfig::kMaxChargepoints] = {};

@@ -46,12 +46,10 @@ void ConfigStore::Unlock() {
 
 AppConfig ConfigStore::LoadFromNvs() {
     AppConfig loaded = DefaultConfig();
-    // Ground truth for how many real stored bytes `loaded` actually got below — unlike
-    // the blob's own schema_version byte, this can't itself be corrupted into claiming
-    // data is present that isn't: it's this function's own observation of what NVS
-    // actually returned, not something carried inside the blob. Defaults to "fully
-    // populated" for a fresh device (nothing stored at all, so `loaded` is already a
-    // complete, current-schema AppConfig) and for UNIT_TEST (NVS compiled out below).
+    // Ground truth for how many real stored bytes `loaded` actually got below — this
+    // function's own observation of what NVS returned, not the blob's own (possibly
+    // corrupted) schema_version byte. Defaults to "fully populated" for a fresh device
+    // and for UNIT_TEST (NVS compiled out below).
     size_t stored_size = sizeof(AppConfig);
 
 #ifndef UNIT_TEST
@@ -59,13 +57,10 @@ AppConfig ConfigStore::LoadFromNvs() {
     if (prefs.begin(kNamespace, /*readOnly=*/true)) {
         stored_size = prefs.getBytesLength(kBlobKey);
         if (stored_size > 0) {
-            // AppConfig schema changes are append-only (new fields added at the end —
-            // see kCurrentSchemaVersion's comment in app_config.h); reading only the
-            // overlapping byte prefix preserves every existing field's value across a
-            // firmware update that adds one, leaving just the new trailing field(s) at
-            // their struct-default values. Previously any size change at all (i.e. any
-            // OTA update that added a single field) silently discarded the entire saved
-            // config — WiFi, MQTT, chargepoint IDs, PIN, everything — back to defaults.
+            // AppConfig schema changes are append-only (see kCurrentSchemaVersion's
+            // comment); reading only the overlapping byte prefix preserves every existing
+            // field's value across a firmware update that adds one, leaving just the new
+            // trailing field(s) at their struct-default values.
             size_t copy_size = std::min(stored_size, sizeof(AppConfig));
             prefs.getBytes(kBlobKey, &loaded, copy_size);
             if (stored_size != sizeof(AppConfig)) {
@@ -80,29 +75,19 @@ AppConfig ConfigStore::LoadFromNvs() {
 
     if (strcmp(loaded.device_name, PROJECT_NAME) == 0) {
         // device_name's compiled-in struct default (app_config.h) is the literal
-        // PROJECT_NAME string, identical across every unit — harmless for one device, but
-        // every out-of-the-box unit then claims the same mDNS hostname and the same
-        // captive-portal AP SSID, which is genuinely ambiguous the moment a second one
-        // joins the same network or needs provisioning at the same time. Appended here,
-        // not baked into the struct default itself (which can't read the chip's own MAC
-        // at compile time). Gated on the loaded name still being exactly that literal
-        // default, not on "nothing in NVS at all" — a device upgrading from firmware
-        // older than this fix can already have WiFi/MQTT/etc. saved while device_name
-        // itself was never anything but this same compiled-in default, and still needs
-        // the suffix; comparing the name itself also means this can never override a
-        // name someone already chose, same guarantee as the "nothing saved yet" check it
-        // replaces.
+        // PROJECT_NAME string, identical across every unit — every out-of-the-box unit
+        // then claims the same mDNS hostname and captive-portal AP SSID, ambiguous the
+        // moment a second one needs provisioning on the same network. Appended here,
+        // not baked into the struct default (which can't read the chip's own MAC at
+        // compile time). Gated on the loaded name still being exactly that literal
+        // default (not "nothing in NVS at all"), so this can never override a name
+        // someone already chose.
         //
         // Base36 (0-9, a-z), not hex: PROJECT_NAME (21 chars) plus this suffix must still
-        // fit the captive-portal AP SSID's 32-byte limit once AP_SSID_SUFFIX is appended
-        // (see api_routes.cpp's device_name validator, which enforces that same limit on
-        // names people type in) — exactly 5 bytes of budget left, no more, no less. Spent
-        // on 5 base36 digits with no separating hyphen (rather than 4 digits plus a
-        // leading "-") for the full 36^5 (~60.5M) combinations that budget can hold,
-        // instead of 36^4 (~1.68M) — a ~36x lower chance of two units landing on the same
-        // factory default. Not a uniqueness guarantee either way (birthday-paradox
-        // collisions are still possible across enough units), but renaming a device that
-        // does collide is just a web UI field away since device_name became configurable.
+        // fit the captive-portal AP SSID's 32-byte limit (see api_routes.cpp's
+        // device_name validator) — exactly 5 bytes of budget left. 5 base36 digits with
+        // no separating hyphen gives the full 36^5 (~60.5M) combinations that budget can
+        // hold, a ~36x lower collision chance than 4 digits plus a hyphen.
         constexpr char kBase36Alphabet[] = "0123456789abcdefghijklmnopqrstuvwxyz";
         constexpr uint32_t kBase36Five = 36u * 36u * 36u * 36u * 36u;
         uint32_t value = static_cast<uint32_t>(ESP.getEfuseMac() & 0xFFFFFFFF) % kBase36Five;
@@ -121,16 +106,11 @@ AppConfig ConfigStore::LoadFromNvs() {
 
     // Defend against a corrupted/partially-written NVS blob that still happens to match
     // sizeof(AppConfig): clamp chargepoint_count so every consumer's fixed-size
-    // chargepoint_ids/chargepoint_ids_extra loop stays in bounds. Deliberately checked
-    // against stored_size (what this function itself observed coming back from NVS), not
-    // loaded.schema_version — the schema_version byte lives inside the very blob that
-    // might be corrupted, so trusting it here would just move the same hole one field
-    // over (a corrupted schema_version that happens to read as >= 10 would wrongly imply
-    // chargepoint_ids_extra is real stored data when stored_size says it never arrived).
-    // chargepoint_ids_extra is this struct's last field (see app_config.h), so this is
-    // exactly "did NVS actually give us real bytes for it" — a stored_size that doesn't
-    // reach that far could only ever have legitimately meant "up to 4" (schema v10 is
-    // what introduced it — see AppConfig::kMaxChargepoints' own comment).
+    // chargepoint_ids/chargepoint_ids_extra loop stays in bounds. Checked against
+    // stored_size (what NVS actually returned), not loaded.schema_version — that byte
+    // lives inside the same blob that might be corrupted, so trusting it would just move
+    // the hole one field over. chargepoint_ids_extra is this struct's last field, so this
+    // is exactly "did NVS actually give us real bytes for it".
     constexpr size_t kChargepointIdsExtraEnd =
         offsetof(AppConfig, chargepoint_ids_extra) + sizeof(AppConfig::chargepoint_ids_extra);
     uint8_t effective_max_chargepoints =
@@ -145,29 +125,20 @@ AppConfig ConfigStore::LoadFromNvs() {
 
 void ConfigStore::Migrate(AppConfig& loaded_config, uint8_t from_version) {
     // Load()'s byte-prefix copy already carried every existing field forward correctly
-    // for the common case (a pure field addition, which is the only kind of schema
-    // change this project's convention allows — see kCurrentSchemaVersion's comment) —
-    // this just updates the version stamp. Resetting to defaults here, as this used to
-    // unconditionally do, would silently undo that prefix copy's whole point: it ran on
-    // every schema bump (since schema_version is itself the first, always-copied field),
-    // wiping WiFi/MQTT/PIN/chargepoint IDs on every firmware update that added a field —
-    // confirmed as the actual behavior this exact release would have shipped with.
-    // A genuinely incompatible change (a field reordered, resized, or removed, not just
-    // appended) would need real handling added here instead of just the version bump.
+    // for the common case (a pure field addition — the only schema change this project's
+    // convention allows) — this just updates the version stamp. A genuinely incompatible
+    // change (a field reordered, resized, or removed) would need real handling added
+    // here instead.
     util::LogInfo(kTag, "config schema upgraded");
 
-    // v8 appended touch_calibrated, which didn't exist in older stored blobs and so
-    // landed at its struct default (false) even on a device that had already completed
-    // the on-device calibration wizard under the old schema — its real touch_scale_*/
-    // touch_offset_* survived the byte-prefix copy above, just not this new flag meant to
-    // say so. Without this, lvgl_port.cpp's Init() would wrongly take the auto-scale
-    // branch instead of trusting that already-saved manual calibration. Compared against
-    // a fresh default AppConfig rather than hardcoded literals, so this stays correct if
-    // those fields' defaults ever change. Can't perfectly distinguish "never calibrated"
-    // from "calibrated, and it legitimately came out to identity" for pre-v8 data — no
-    // flag was ever stored to tell the two apart — but a false negative here just means
-    // that one upgrading unit falls back to the auto-scale check instead of trusting its
-    // (identical) saved identity calibration, which is harmless.
+    // v8 appended touch_calibrated, which landed at its struct default (false) even on a
+    // device that had already completed the calibration wizard under the old schema —
+    // its real touch_scale_*/touch_offset_* survived the byte-prefix copy, just not this
+    // new flag meant to say so. Without this, lvgl_port.cpp's Init() would wrongly take
+    // the auto-scale branch instead of trusting the already-saved manual calibration.
+    // Can't perfectly distinguish "never calibrated" from "calibrated, and it legitimately
+    // came out to identity" for pre-v8 data, but a false negative here is harmless (falls
+    // back to the auto-scale check, which gives the same identical result).
     if (from_version < 8) {
         AppConfig defaults;
         bool already_calibrated = loaded_config.touch_scale_x != defaults.touch_scale_x ||
@@ -180,10 +151,9 @@ void ConfigStore::Migrate(AppConfig& loaded_config, uint8_t from_version) {
     }
 
     // v11's seasonal_decorations_enabled landed inside what used to be v10's trailing
-    // struct padding (sizeof(AppConfig) didn't change — see kCurrentSchemaVersion's own
-    // comment), so the byte-prefix copy in LoadFromNvs() just carried that padding's old,
-    // unspecified value (observed as 0/false on a real device) straight into this field
-    // instead of leaving it at its struct default. Force it explicitly here instead.
+    // struct padding (see kCurrentSchemaVersion's comment), so the byte-prefix copy
+    // carried that padding's old, unspecified value straight into this field instead of
+    // leaving it at its struct default. Force it explicitly here instead.
     if (from_version < 11) {
         loaded_config.seasonal_decorations_enabled = true;
     }
@@ -193,10 +163,6 @@ void ConfigStore::Migrate(AppConfig& loaded_config, uint8_t from_version) {
 
 AppConfig ConfigStore::Get() {
     Lock();
-    // LoadFromNvs() runs with the lock held — see Lock()'s own comment on why that's the
-    // right trade for this store (a real mutex, not a spinlock, and config access is rare
-    // enough that briefly blocking a concurrent Get()/Save() during the one-time initial
-    // load is cheap next to the alternative of two tasks racing to load independently).
     if (!loaded_) {
         cached_ = LoadFromNvs();
         loaded_ = true;
@@ -219,11 +185,9 @@ ConfigStore::Snapshot ConfigStore::GetWithRevision() {
 
 uint32_t ConfigStore::Revision() {
     Lock();
-    // Same lazy-load-on-first-access as Get(): a fresh ConfigStore's revision_ starts at 0
-    // whether or not anything has ever been saved, so a caller that never saw a prior
-    // Save() (the common case — most boots never touch /api/config at all) sees a stable,
-    // deterministic value here rather than one that depends on whether Get() happened to
-    // run first.
+    // Same lazy-load-on-first-access as Get(): revision_ starts at 0 regardless, so a
+    // caller that never saw a prior Save() sees a stable value independent of whether
+    // Get() happened to run first.
     if (!loaded_) {
         cached_ = LoadFromNvs();
         loaded_ = true;
@@ -238,10 +202,9 @@ bool ConfigStore::Save(const AppConfig& new_config) {
     to_store.schema_version = kCurrentSchemaVersion;
 
     // Cache update AND the NVS write happen under the SAME continuous lock hold — see
-    // Lock()'s own comment: letting another Save() start in between (as an earlier
-    // version did, releasing the lock before the NVS write) let two concurrent saves
+    // Lock()'s own comment: releasing it in between would let two concurrent saves
     // finish their NVS writes out of order with their cache updates, silently reverting
-    // to older settings — including the web UI PIN — after a reboot.
+    // to older settings after a reboot.
     Lock();
     cached_ = to_store;
     loaded_ = true;

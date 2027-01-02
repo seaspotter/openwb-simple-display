@@ -45,6 +45,13 @@ bool EnqueueCommand(const CommandRequest& request) {
         case CommandType::kSetChargemode: type_name = "setChargemode"; break;
         case CommandType::kSetChargecurrent: type_name = "setChargecurrent"; break;
         case CommandType::kSetChargepointLock: type_name = "setChargepointLock"; break;
+        case CommandType::kSetInstantLimitType: type_name = "setInstantLimitType"; break;
+        case CommandType::kSetInstantLimitSoc: type_name = "setInstantLimitSoc"; break;
+        case CommandType::kSetInstantLimitAmount: type_name = "setInstantLimitAmount"; break;
+        case CommandType::kSetPvLimitType: type_name = "setPvLimitType"; break;
+        case CommandType::kSetPvLimitSoc: type_name = "setPvLimitSoc"; break;
+        case CommandType::kSetPvLimitAmount: type_name = "setPvLimitAmount"; break;
+        case CommandType::kSetMaxPriceEco: type_name = "setMaxPriceEco"; break;
         case CommandType::kSetVehicle: type_name = "setVehicle"; break;
         case CommandType::kSetManualSoc: type_name = "setManualSoc"; break;
     }
