@@ -1,6 +1,5 @@
 // Boot sequence: bring up the display/touch/LVGL stack, then hand off to the net task
-// for WiFi provisioning, the MQTT client, the web settings server, and OTA checks — see
-// /home/seaspotter/.claude/plans/clever-sprouting-cray.md for the full architecture.
+// for WiFi provisioning, the MQTT client, the web settings server, and OTA checks.
 #include <Arduino.h>
 
 #include <esp_system.h>
@@ -18,13 +17,9 @@ constexpr char kTag[] = "main";
 void setup() {
     Serial.begin(115200);
     util::LogInfo(kTag, "booting");
-    // Logged here, not just read on-demand by /api/debug's own esp_reset_reason() call,
-    // so it lands in the ring buffer for every boot — including one nobody happens to
-    // inspect right after it happens. Without this, a report of "it kept rebooting" could
-    // only ever show *that* a boot happened, never *why* that particular one did,
-    // defeating exactly the kind of diagnosis this was meant to enable (confirmed missing
-    // on a real user's debug log showing a reboot loop with no way to tell a crash from a
-    // deliberate restart apart, boot by boot).
+    // Logged here, not just read on-demand by /api/debug, so it lands in the ring buffer
+    // for every boot — without this, a "kept rebooting" report could only show that a
+    // boot happened, never why, boot by boot.
     char reset_msg[48];
     snprintf(reset_msg, sizeof(reset_msg), "reset reason: %s",
               util::ResetReasonToString(esp_reset_reason()));

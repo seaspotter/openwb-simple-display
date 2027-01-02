@@ -26,24 +26,20 @@ TaskHandle_t g_task_handle = nullptr;
 // both cores, not just this one) well after the user's finger has left the slider.
 constexpr uint32_t kBrightnessSaveDebounceMs = 1500;
 
-// How long a newly-installed image runs before MarkAppValidAfterSuccessfulBoot() is
-// even considered, beyond just MQTT connecting — MQTT alone connects within ~2 seconds
-// of boot, which is nowhere near long enough to catch a crash that takes longer than
-// that to manifest (confirmed: a real backlight-PWM regression watchdog-reset this
-// project's own hardware anywhere from ~2 to ~22+ seconds into boot, well after MQTT
-// had already connected and this code had already cancelled the rollback). Holding off
-// this long gives the ESP-IDF bootloader's own pending-verify-image protection — which
-// automatically reverts to the previous slot if the chip resets again before this is
-// ever called — a real window to catch a crash-looping update, instead of this code
-// disarming that protection within the first couple of seconds regardless.
+// How long a newly-installed image runs before MarkAppValidAfterSuccessfulBoot() is even
+// considered, beyond just MQTT connecting — MQTT alone connects within ~2 seconds of
+// boot, nowhere near long enough to catch a crash that takes longer than that to
+// manifest (a real backlight-PWM regression once watchdog-reset this hardware anywhere
+// from ~2 to ~22+ seconds in). Holding off this long gives the ESP-IDF bootloader's own
+// pending-verify-image protection — which reverts to the previous slot if the chip
+// resets again before this runs — a real window to catch a crash-looping update.
 constexpr uint32_t kMinUptimeBeforeMarkValidMs = 60000;
 // How long the UI task's heartbeat may go without actually advancing before it no longer
 // counts as "alive" — catches a hung (not crashed) UI task, which a watchdog reset and
-// MQTT connecting both say nothing about. This is about observed progress, not raw
-// recency: see last_ui_heartbeat_change_ms's own comment for why a task that ticked once
-// and then froze could otherwise still look "fresh" to a single point-in-time check.
-// Several multiples of LvglTask's own 5ms tick interval, not razor-thin, since this is
-// sampled on net_task's own loop cadence, not synchronized with the UI task's.
+// MQTT connecting both say nothing about. About observed progress, not raw recency: a
+// task that ticked once and then froze could otherwise still look "fresh" to a single
+// point-in-time check. Several multiples of LvglTask's own 5ms tick interval, since this
+// is sampled on net_task's own loop cadence, not synchronized with the UI task's.
 constexpr uint32_t kUiHeartbeatFreshnessMs = 2000;
 
 // MQTT writes are fire-and-forget; the only failure detectable here is no broker connection.
@@ -116,13 +112,10 @@ void NetTask(void* /*param*/) {
     uint32_t last_ota_check_ms = 0;
     bool app_marked_valid = false;
     // Tracks whether the UI task's heartbeat is actually ADVANCING, not just whether its
-    // last-seen value happens to be recent — see kUiHeartbeatFreshnessMs's own comment
-    // for why a single point-in-time "is it fresh" snapshot can't tell a live task from
-    // one that hung right after its last tick (this loop could easily sample within that
-    // same freshness window and see a falsely-reassuring "fresh" value). Updated every
-    // iteration below, independent of whether a mark-valid attempt happens this cycle, so
-    // by the time kMinUptimeBeforeMarkValidMs elapses there's already a real history of
-    // genuine progress (or the lack of it) to check, not a single first-ever sample.
+    // last-seen value happens to be recent (see kUiHeartbeatFreshnessMs). Updated every
+    // iteration, independent of whether a mark-valid attempt happens this cycle, so by
+    // the time kMinUptimeBeforeMarkValidMs elapses there's already a real history to
+    // check, not a single first-ever sample.
     uint32_t last_seen_ui_heartbeat_ms = 0;
     uint32_t last_ui_heartbeat_change_ms = 0;
 
@@ -147,12 +140,9 @@ void NetTask(void* /*param*/) {
         state::State().SetMqttConnected(openwb::mqtt::IsConnected());
 
         // Confirms the boot is healthy, cancelling the bootloader's pending rollback —
-        // gated on more than just "MQTT connected" (see kMinUptimeBeforeMarkValidMs's own
-        // comment for why that alone isn't enough): a minimum uptime, so a crash that
-        // takes longer than MQTT's ~2-second connect time still gets a real chance to
-        // fail before this runs, and real, observed progress from the UI task's
-        // heartbeat (not just a recent-looking value), so a hung — not necessarily
-        // crashed — renderer doesn't get silently counted as a healthy boot either.
+        // gated on more than just "MQTT connected" (see kMinUptimeBeforeMarkValidMs):
+        // also a minimum uptime and real, observed progress from the UI heartbeat, so a
+        // hung (not necessarily crashed) renderer doesn't count as a healthy boot.
         if (!app_marked_valid && openwb::mqtt::IsConnected() && now >= kMinUptimeBeforeMarkValidMs &&
             now - last_ui_heartbeat_change_ms < kUiHeartbeatFreshnessMs) {
             ota::MarkAppValidAfterSuccessfulBoot();
@@ -162,14 +152,12 @@ void NetTask(void* /*param*/) {
         if (cfg.ota_auto_check && now - last_ota_check_ms >= cfg.ota_check_interval_s * 1000UL) {
             if (ota::ShouldAttemptAutomaticInstall()) {
                 ota::UpdateCheckResult check = ota::CheckForUpdate(/*auto_triggered=*/true, openwb::mqtt::Loop);
-                // Re-read, not the `cfg` snapshot from the top of this loop iteration: the
+                // Re-read, not the `cfg` snapshot from the top of this iteration: the
                 // check above is a real network round-trip (seconds), long enough for
-                // someone to have just turned auto-install off from the web UI — using the
-                // stale snapshot here would install anyway, against what they just asked.
-                // Re-checked here, not just before the check above: StartInstall()
-                // itself only re-checks charging state (correct for a manual install,
-                // where tapping "install" is itself a touch — see its own comment), not
-                // touch recency, so a touch during the check's network round-trip
+                // someone to have just turned auto-install off — the stale snapshot
+                // would install anyway, against what they just asked. Re-checked here,
+                // not just before the check above: StartInstall() only re-checks
+                // charging state, not touch recency, so a touch during the round-trip
                 // wouldn't otherwise block an automatic install as the UI/docs promise.
                 if (config::Store().Get().ota_auto_install && check.success && check.update_available &&
                     ota::ShouldAttemptAutomaticInstall()) {
@@ -205,11 +193,9 @@ void NetTask(void* /*param*/) {
 }
 
 // Deletes and nulls out whichever of the two queues actually got created, called on
-// every Init() failure path below. Without this, a queue that was created but then never
-// fed by a running NetTask would leave EnqueueCommand()'s own null-check passing - it
-// would accept a command into a queue nothing will ever drain, reporting success for a
-// request that's actually silently lost - and the FreeRTOS allocation behind it would sit
-// reserved out of the heap for the rest of boot either way.
+// every Init() failure path below — otherwise a created-but-never-drained queue would
+// leave EnqueueCommand()'s null-check passing, silently accepting commands nothing will
+// ever execute.
 void CleanUpQueues() {
     if (g_command_queue != nullptr) {
         vQueueDelete(g_command_queue);

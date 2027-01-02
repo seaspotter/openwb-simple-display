@@ -20,11 +20,9 @@
 // }
 // "filesystem" is optional — an OTA install proceeds without it (app-only), logging a
 // warning, rather than refusing the whole update over a missing/stale web UI. Without
-// this field (and the matching flash step in ota_manager.cpp), an OTA update would
-// silently never update the web UI's static assets at all: they live on a separate
-// LittleFS partition that only the ESP Web Tools / USB install path (docs/manifest.json)
-// ever wrote to — confirmed as the actual cause of a real device staying on old web UI
-// JS/HTML indefinitely across several working OTA updates.
+// this field (and the matching flash step in ota_manager.cpp), the web UI's static
+// assets — which live on a separate LittleFS partition — would never get updated by an
+// OTA at all, only by the USB install path.
 #pragma once
 
 #include <cstdint>

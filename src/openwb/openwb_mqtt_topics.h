@@ -131,26 +131,18 @@ inline bool ParseGlobalTopic(const char* topic, const char* payload, GlobalStatu
 }
 
 // Depth cap for the counter/consumer/chargepoint hierarchy walk in openwb_mqtt.cpp —
-// matches _expand_value_to_topics's own 1-based list encoding (confirmed directly against
-// openWB's simpleAPI_mqtt.py), bounded here to a depth real installs don't come close to.
-// Previously this project only ever looked at depth 1 (direct children of the grid root);
-// a real user's consumers turned out to be wired behind a sub-distribution counter one
-// level deeper, which only openWB's own server-side calculation
-// (control/counter_all/counter_all.py::_calc_home_consumption_from_counter) ever saw —
-// invisible to this device's diagnostics or totals, with no error on either side (a
-// subscription that matches nothing looks identical to a broker that's just quiet).
-// Previously 4 — still comfortably deeper than any real install seen so far (deepest
-// confirmed live: 2), raised anyway since a path array slot costs one byte and the whole
-// point of this constant is to not be the thing that silently drops a node again.
+// matches _expand_value_to_topics's own 1-based list encoding, bounded to a depth real
+// installs don't come close to (deepest confirmed live: 2). A path array slot costs one
+// byte, so this is sized generously rather than tightly, to not become the thing that
+// silently drops a deeply-nested node.
 constexpr uint8_t kMaxHierarchyDepth = 8;
 
 // Parses the part of a hierarchy topic after ".../children/" — e.g. "2/id" (a direct
 // child) or "2/children/1/type" (a grandchild) — into the 1-based index at each nesting
 // level (`path[0..*path_len)`, up to kMaxHierarchyDepth deep) and the trailing field name
 // ("id" or "type"; anything else is still returned so the caller can decide whether to
-// ignore it). Returns false for anything that doesn't match this shape — deeper than
-// kMaxHierarchyDepth, or a malformed topic — so the caller can log it instead of silently
-// reproducing the exact kind of undiagnosable gap this was built to close.
+// ignore it). Returns false for anything that doesn't match this shape, so the caller
+// can log it instead of silently dropping it.
 inline bool ParseHierarchyChildPath(const char* suffix, uint8_t* path, uint8_t* path_len, char* field,
                                       size_t field_size) {
     *path_len = 0;

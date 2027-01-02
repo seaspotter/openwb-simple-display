@@ -38,12 +38,9 @@ public:
 
     // Written by the UI task (lvgl_port.cpp's LvglTask) once per render tick — read by
     // the net task to confirm the UI task is actually alive and ticking before cancelling
-    // the bootloader's pending rollback (see ota_manager.cpp's MarkAppValidAfterSuccessfulBoot
-    // and net_task.cpp's own comment on why MQTT connecting alone was never enough: a
-    // display that's rendered fine the whole time, but whose backlight hardware simply
-    // never turns on, is not something this (or any other software-only) heartbeat can
-    // catch — that failure mode needs its own, separate class of fix. What this DOES catch
-    // is a genuinely hung or crashed UI task, which MQTT connecting says nothing about.
+    // the bootloader's pending rollback (see ota_manager.cpp's
+    // MarkAppValidAfterSuccessfulBoot and net_task.cpp). Catches a genuinely hung or
+    // crashed UI task, which MQTT connecting alone says nothing about.
     void NoteUiHeartbeat(uint32_t now_ms);
     uint32_t LastUiHeartbeatMillis() const;
 
@@ -88,10 +85,9 @@ public:
     // An NVS commit briefly halts *both* cores, not just the one that issued it — ESP32
     // disables cache access for the other core too while flash is being written, since
     // both cores fetch instructions through the same flash cache. Moving the write to
-    // the net task doesn't dodge that, so this also debounces: the net task only
-    // actually commits once debounce_ms has passed since the last call with no newer
-    // one superseding it, landing the (still real, but now decoupled) stall well after
-    // the user's finger — and usually attention — has left the slider.
+    // the net task doesn't dodge that, so this also debounces: the net task only commits
+    // once debounce_ms has passed since the last call with no newer one superseding it,
+    // landing the stall well after the user's finger has left the slider.
     void SetPendingBrightnessSave(uint8_t percent, uint32_t now_ms);
     bool TryTakePendingBrightnessSave(uint32_t now_ms, uint32_t debounce_ms, uint8_t* out_percent);
     // Called wherever brightness is persisted by a path OTHER than this debounce (the web

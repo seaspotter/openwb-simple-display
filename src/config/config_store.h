@@ -17,15 +17,9 @@ public:
     ConfigStore();
 
     // Loads from NVS on first call, migrating if the stored schema_version is stale.
-    // Returns a snapshot by value — safe to read from any task. A plain `const AppConfig&`
-    // member, as this used to return, aliased the shared in-memory copy directly: Save()
-    // overwrites that same memory with a non-atomic struct assignment, so any task reading
-    // fields off a previously-taken reference while a save landed on another task could
-    // see a torn mix of old and new field values. Every existing call site already binds
-    // this to `const AppConfig& cfg = ...` or reads one field off the temporary — both
-    // patterns work unchanged with a by-value return (the temporary's lifetime extends to
-    // the reference, or ends the same statement either way), so this needed no caller
-    // changes.
+    // Returns a snapshot by value — safe to read from any task. A `const AppConfig&`
+    // into the shared in-memory copy would let Save()'s non-atomic struct assignment on
+    // another task hand a reader a torn mix of old and new field values.
     AppConfig Get();
 
     // The config and revision it had at the same instant, read under one lock hold — NOT
@@ -50,14 +44,12 @@ public:
     bool Save(const AppConfig& config);
 
     // Copies Get(), applies `mutator`, saves — for a single-field change. The whole
-    // read-modify-write-save sequence happens under ONE lock acquisition (via the
-    // recursive mutex: Lock() here, then Get()/Save() each lock again from inside it,
-    // which only nests rather than deadlocking or allowing another task in between).
-    // Without that, two Update() calls on different fields from two tasks could each read
-    // the same starting snapshot, and whichever Save() lands second would silently discard
-    // the other task's change — not just a diagnostic nicety, a real way to lose a setting
-    // (confirmed possible with the field-granular design: every Update() call rewrites the
-    // *entire* struct, not just its own field). Returns Save()'s own result.
+    // read-modify-write-save sequence happens under ONE lock acquisition (the recursive
+    // mutex lets Get()/Save() lock again from inside it, nesting rather than
+    // deadlocking). Without that, two Update() calls on different fields from two tasks
+    // could each read the same starting snapshot, and whichever Save() lands second
+    // would silently discard the other task's change — every Update() rewrites the
+    // entire struct, not just its own field. Returns Save()'s own result.
     template <typename Mutator>
     bool Update(Mutator mutator) {
         Lock();
@@ -78,16 +70,13 @@ public:
     enum class UpdateResult { kSuccess, kRevisionMismatch, kPersistFailed };
 
     // Same as Update(), but refuses outright — without ever calling `mutator` or touching
-    // the stored config — if `expected_revision` doesn't match the current one. Exists for
-    // the web UI's settings form: it loads the config once, a person can leave the page
-    // open and editing for a while, and a second tab (or a completely unrelated change,
-    // e.g. the on-device brightness slider) saving something in between means that first
-    // tab's eventual save would otherwise silently overwrite it with its own stale
-    // snapshot of every *other* field too — Update()'s whole-struct-replace design has no
-    // way to tell "the user changed this" apart from "this is just whatever the form
-    // loaded with". The check and the read-modify-write both happen under one continuous
-    // lock hold (same reasoning as Update()'s own comment), or a second caller could pass
-    // the revision check in the gap between it and the read it's supposedly guarding.
+    // the stored config — if `expected_revision` doesn't match the current one. Exists
+    // for the web UI's settings form: a person can leave the page open and editing for a
+    // while, and a second tab (or the on-device brightness slider) saving something in
+    // between means that first tab's eventual save would otherwise silently overwrite it
+    // with its own stale snapshot of every other field too. The check and the
+    // read-modify-write both happen under one continuous lock hold, or a second caller
+    // could pass the revision check in the gap between it and the read it's guarding.
     template <typename Mutator>
     UpdateResult UpdateIfRevisionMatches(uint32_t expected_revision, Mutator mutator) {
         Lock();
@@ -105,15 +94,10 @@ public:
     // Runs `fn` with this store's own lock held for `fn`'s entire duration — lets a
     // caller coordinate some OTHER resource's state (e.g. AppState's pending-brightness
     // debounce flag) against a concurrent Save()/Update()/UpdateIfRevisionMatches so the
-    // two can't interleave. Without this, a web settings save's "persist, then cancel the
-    // pending on-device debounce" and NetTask's own "take the pending debounce, then
-    // persist it" could each run their non-locked half in the gap the other leaves open,
-    // so whichever's cancel/take lost that particular race would go on to apply a value
-    // the other side had already superseded. Both call sites take this same lock (see
-    // net_task.cpp and api_routes.cpp's HandlePostConfig) so only one of them is ever
-    // mid-sequence at a time. The mutex is recursive, so `fn` can itself call
-    // Get()/Save()/Update()/UpdateIfRevisionMatches without deadlocking against this
-    // outer hold.
+    // two can't interleave. Both call sites (net_task.cpp, api_routes.cpp's
+    // HandlePostConfig) take this same lock so only one is ever mid-sequence at a time.
+    // The mutex is recursive, so `fn` can itself call Get()/Save()/Update()/
+    // UpdateIfRevisionMatches without deadlocking against this outer hold.
     template <typename Fn>
     void RunLocked(Fn fn) {
         Lock();
@@ -139,16 +123,14 @@ private:
     // A real (recursive) mutex, not a critical section (portENTER_CRITICAL): Save() does
     // blocking NVS flash I/O, which a critical section — which disables the scheduler on
     // this core — must never wrap. Held across the ENTIRE body of Get()/Save(), including
-    // the NVS write, not released in between: an earlier version released it before the
-    // NVS write to avoid blocking other readers during flash I/O, but that let two
-    // concurrent Save() calls finish their NVS writes in a different order than their
-    // cache updates, so the persisted config on disk could end up reverted to the older
-    // of the two after a reboot — settings (including the web UI PIN) silently reverting.
-    // Config writes are rare, user-triggered events, not a hot path, so the brief
-    // contention cost of holding the lock through the NVS write is the right trade here.
-    // Recursive specifically so Update() can take it once for its whole read-modify-write
-    // sequence while still calling the public Get()/Save() (which also lock) without
-    // deadlocking against itself.
+    // the NVS write: releasing it earlier let two concurrent Save() calls finish their
+    // NVS writes in a different order than their cache updates, so the persisted config
+    // could end up reverted to the older of the two after a reboot — settings (including
+    // the web UI PIN) silently reverting. Config writes are rare, user-triggered events,
+    // so the brief contention cost of holding the lock through the NVS write is the
+    // right trade. Recursive so Update() can take it once for its whole
+    // read-modify-write sequence while still calling the public Get()/Save() from inside
+    // it without deadlocking against itself.
     void Lock();
     void Unlock();
 
