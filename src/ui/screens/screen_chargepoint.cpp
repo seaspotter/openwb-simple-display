@@ -5,6 +5,7 @@
 
 #include "config/config_store.h"
 #include "net/net_task.h"
+#include "state/app_state.h"
 #include "ui/theme/fonts/fonts.h"
 #include "ui/theme/theme_colors.h"
 #include "ui/theme/theme_quartz.h"
@@ -77,6 +78,13 @@ struct ChargepointCardWidgets {
     lv_obj_t* status_box_label;
     lv_obj_t* vehicle_name_label;
     lv_obj_t* soc_label;
+    // Cached each RefreshChargepointCard so OnSocTapped (fired later, on a touch) doesn't
+    // need to re-derive them: the last-known value to prefill the editor with, and
+    // whether the connected vehicle's soc_module is actually "manual" right now (the
+    // editor would otherwise look editable but have no effect — see
+    // DiscoveredVehicle::soc_is_manual's own comment).
+    float soc_percent = -1;
+    bool manual_soc_editable = false;
 
     lv_obj_t* mode_switch;
     float instant_current_a = 0; // cached "Ladestrom" target, read by OnSettingsTapped
@@ -496,6 +504,144 @@ void OnSettingsTapped(lv_event_t* e) {
     ShowSettingsPopup(static_cast<ChargepointCardWidgets*>(lv_event_get_user_data(e)));
 }
 
+// Heap-allocated per button, same leaked-on-popup-destroy lifetime as every other
+// per-popup widget struct in this file (e.g. LimitEditorState) — `mbox` lets the handler
+// close the picker itself, since a plain button (unlike lv_msgbox's own footer buttons)
+// has no built-in "close the containing msgbox" behavior.
+struct VehiclePickerState {
+    uint8_t chargepoint_id;
+    uint8_t vehicle_id;
+    lv_obj_t* mbox;
+};
+
+void OnVehiclePicked(lv_event_t* e) {
+    auto* picked = static_cast<VehiclePickerState*>(lv_event_get_user_data(e));
+    net::CommandRequest req{};
+    req.type = net::CommandType::kSetVehicle;
+    req.chargepoint_id = picked->chargepoint_id;
+    req.vehicle_id = picked->vehicle_id;
+    net::EnqueueCommand(req);
+    lv_msgbox_close(picked->mbox);
+}
+
+// Lets the user reassign a chargepoint's connected vehicle from a pick-list of real
+// names (see state::AppState::GetDiscoveredVehicles) instead of a raw id — openWB's own
+// web UI has no on-device equivalent to mirror here.
+void ShowVehiclePicker(uint8_t chargepoint_id) {
+    lv_obj_t* mbox = lv_msgbox_create(nullptr);
+    lv_obj_set_width(mbox, lv_pct(92));
+    lv_obj_t* title = lv_msgbox_add_title(mbox, "Fahrzeug wählen");
+    theme::ApplyMsgboxFont(title);
+    lv_msgbox_add_close_button(mbox);
+    lv_obj_t* content = lv_msgbox_get_content(mbox);
+    lv_obj_set_style_pad_row(content, 8, LV_PART_MAIN);
+
+    openwb::DiscoveredVehicle vehicles[state::AppState::kMaxDiscoveredVehicles];
+    uint8_t count = state::State().GetDiscoveredVehicles(vehicles, state::AppState::kMaxDiscoveredVehicles);
+    if (count == 0) {
+        lv_obj_t* text = lv_msgbox_add_text(mbox, "Noch keine Fahrzeuge von openWB bekannt.");
+        theme::ApplyMsgboxFont(text);
+        return;
+    }
+
+    const theme::Palette& colors = theme::Colors(config::Store().Get().dark_mode);
+    for (uint8_t i = 0; i < count; ++i) {
+        // Bordered/transparent, not theme::FlatButtonStyle()'s solid accent fill — that
+        // style reads fine for a single +/- stepper but a whole list of equally-weighted
+        // options in solid accent color was too visually heavy (no single item is "the"
+        // current assignment here, unlike the checkable Ladebegrenzung selector).
+        lv_obj_t* btn = lv_button_create(content);
+        lv_obj_set_width(btn, lv_pct(100));
+        lv_obj_set_style_radius(btn, theme::kRadiusSmall, LV_PART_MAIN);
+        lv_obj_set_style_shadow_width(btn, 0, LV_PART_MAIN);
+        lv_obj_set_style_border_width(btn, 1, LV_PART_MAIN);
+        lv_obj_set_style_border_color(btn, colors.border, LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(btn, colors.accent, LV_PART_MAIN | LV_STATE_PRESSED);
+        lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_PRESSED);
+
+        lv_obj_t* label = lv_label_create(btn);
+        lv_label_set_text(label, vehicles[i].name[0] != '\0' ? vehicles[i].name : "Unbenanntes Fahrzeug");
+        lv_obj_set_style_text_color(label, colors.text, LV_PART_MAIN);
+        theme::ApplyMsgboxFont(label);
+
+        auto* picked = new VehiclePickerState{chargepoint_id, vehicles[i].id, mbox};
+        lv_obj_add_event_cb(btn, OnVehiclePicked, LV_EVENT_CLICKED, picked);
+    }
+}
+
+void OnVehicleTapped(lv_event_t* e) {
+    ShowVehiclePicker(static_cast<ChargepointCardWidgets*>(lv_event_get_user_data(e))->chargepoint_id);
+}
+
+// Heap-allocated per popup-open, same leaked-on-destroy lifetime as LimitEditorState/
+// VehiclePickerState. Unlike every other stepper in this file (OnLimitSocStep etc.),
+// which publishes on every single tap, this one only updates the local value/label —
+// per the user's own ask, nothing is sent to openWB until "Speichern" is pressed.
+struct ManualSocEditorState {
+    uint8_t chargepoint_id;
+    float soc_value;
+    lv_obj_t* value_label;
+    lv_obj_t* mbox;
+};
+
+void OnManualSocStep(lv_event_t* e) {
+    auto* state = static_cast<ManualSocEditorState*>(lv_event_get_user_data(e));
+    lv_obj_t* btn = static_cast<lv_obj_t*>(lv_event_get_target(e));
+    intptr_t step = reinterpret_cast<intptr_t>(lv_obj_get_user_data(btn));
+
+    state->soc_value += static_cast<float>(step);
+    if (state->soc_value < 0) state->soc_value = 0;
+    if (state->soc_value > 100) state->soc_value = 100;
+    lv_label_set_text_fmt(state->value_label, "%.0f %%", state->soc_value);
+}
+
+void OnManualSocSave(lv_event_t* e) {
+    auto* state = static_cast<ManualSocEditorState*>(lv_event_get_user_data(e));
+    net::CommandRequest req{};
+    req.type = net::CommandType::kSetManualSoc;
+    req.chargepoint_id = state->chargepoint_id;
+    req.value = state->soc_value;
+    net::EnqueueCommand(req);
+    lv_msgbox_close(state->mbox);
+}
+
+void OnManualSocCancel(lv_event_t* e) {
+    lv_msgbox_close(static_cast<lv_obj_t*>(lv_event_get_user_data(e)));
+}
+
+// Only ever opened when ChargepointCardWidgets::manual_soc_editable is true (set in
+// RefreshChargepointCard) — i.e. the connected vehicle's configured soc_module really is
+// "manual", the one case where openWB itself has no other way to learn a SoC and this
+// write actually takes effect (see openwb::SetManualSoc's own comment).
+void ShowManualSocEditor(uint8_t chargepoint_id, float current_soc) {
+    lv_obj_t* mbox = lv_msgbox_create(nullptr);
+    lv_obj_set_width(mbox, lv_pct(92));
+    lv_obj_t* title = lv_msgbox_add_title(mbox, "Manueller Ladestand");
+    theme::ApplyMsgboxFont(title);
+    lv_msgbox_add_close_button(mbox);
+    lv_obj_t* content = lv_msgbox_get_content(mbox);
+
+    auto* state = new ManualSocEditorState{chargepoint_id, current_soc < 0 ? 0.0f : current_soc, nullptr, mbox};
+    CreateFourButtonStepperRow(content, OnManualSocStep, state, /*fine_step=*/1, /*coarse_step=*/10,
+                                &state->value_label);
+    lv_label_set_text_fmt(state->value_label, "%.0f %%", state->soc_value);
+
+    lv_obj_t* save_btn = lv_msgbox_add_footer_button(mbox, "Speichern");
+    theme::ApplyMsgboxFont(save_btn);
+    lv_obj_add_event_cb(save_btn, OnManualSocSave, LV_EVENT_CLICKED, state);
+
+    lv_obj_t* cancel_btn = lv_msgbox_add_footer_button(mbox, "Abbrechen");
+    theme::ApplyMsgboxFont(cancel_btn);
+    lv_obj_add_event_cb(cancel_btn, OnManualSocCancel, LV_EVENT_CLICKED, mbox);
+}
+
+void OnSocTapped(lv_event_t* e) {
+    auto* widgets = static_cast<ChargepointCardWidgets*>(lv_event_get_user_data(e));
+    if (!widgets->manual_soc_editable) return;
+    ShowManualSocEditor(widgets->chargepoint_id, widgets->soc_percent);
+}
+
 } // namespace
 
 // Screenshot/documentation tool only (see src/sim/screenshot_main.cpp) — opens the
@@ -503,6 +649,16 @@ void OnSettingsTapped(lv_event_t* e) {
 void DebugOpenSettingsPopup(lv_obj_t* card) {
     auto* widgets = WidgetsOf(card);
     if (widgets != nullptr) ShowSettingsPopup(widgets);
+}
+
+void DebugOpenVehiclePicker(lv_obj_t* card) {
+    auto* widgets = WidgetsOf(card);
+    if (widgets != nullptr) ShowVehiclePicker(widgets->chargepoint_id);
+}
+
+void DebugOpenManualSocEditor(lv_obj_t* card) {
+    auto* widgets = WidgetsOf(card);
+    if (widgets != nullptr) ShowManualSocEditor(widgets->chargepoint_id, widgets->soc_percent);
 }
 
 lv_obj_t* CreateChargepointCard(lv_obj_t* parent, uint8_t chargepoint_id) {
@@ -590,11 +746,20 @@ lv_obj_t* CreateChargepointCard(lv_obj_t* parent, uint8_t chargepoint_id) {
     lv_obj_set_style_text_color(widgets->status_box_label, colors.text, LV_PART_MAIN);
     lv_label_set_text(widgets->status_box_label, "-");
 
-    // Connected vehicle + SoC.
+    // Connected vehicle + SoC. A bit more breathing room than the card's own uniform
+    // 10px inter-section gap (per the user's own ask) — both rows here are now tap
+    // targets (vehicle picker, manual-SoC editor), so a little extra space helps them
+    // read as separate from the status box above and the mode switch below.
     lv_obj_t* vehicle_row = lv_obj_create(card);
     lv_obj_set_style_bg_opa(vehicle_row, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(vehicle_row, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(vehicle_row, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_hor(vehicle_row, 0, LV_PART_MAIN);
+    // Small, not 6px each — the two-chargepoint view (the common case, both cards
+    // sharing the screen) has far less vertical slack than the single-chargepoint view;
+    // 6px/6px measurably overflowed it (scroll_bottom=6px, confirmed via
+    // lv_obj_get_scroll_bottom on the card) and triggered an unwanted scrollbar.
+    lv_obj_set_style_pad_top(vehicle_row, 3, LV_PART_MAIN);
+    lv_obj_set_style_pad_bottom(vehicle_row, 3, LV_PART_MAIN);
     lv_obj_set_flex_flow(vehicle_row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(vehicle_row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
                            LV_FLEX_ALIGN_CENTER);
@@ -602,6 +767,11 @@ lv_obj_t* CreateChargepointCard(lv_obj_t* parent, uint8_t chargepoint_id) {
     lv_obj_remove_flag(vehicle_row, LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_t* vehicle_left = widgets::CreateGroupRow(vehicle_row, LV_FLEX_ALIGN_START);
+    // Tappable: opens a pick-list to reassign which vehicle is connected (see
+    // ShowVehiclePicker) — the whole icon+name group, not just the label, for a
+    // comfortably large touch target.
+    lv_obj_add_flag(vehicle_left, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(vehicle_left, OnVehicleTapped, LV_EVENT_CLICKED, widgets);
     widgets::CreateIconLabel(vehicle_left, icon::Glyph::kCar, colors.car);
     widgets->vehicle_name_label = lv_label_create(vehicle_left);
     lv_label_set_text(widgets->vehicle_name_label, "Kein Fahrzeug bekannt");
@@ -609,6 +779,11 @@ lv_obj_t* CreateChargepointCard(lv_obj_t* parent, uint8_t chargepoint_id) {
     widgets->soc_label = lv_label_create(vehicle_row);
     lv_obj_set_style_text_color(widgets->soc_label, colors.muted, LV_PART_MAIN);
     lv_label_set_text(widgets->soc_label, "SoC: -");
+    // CLICKABLE is toggled per refresh (see RefreshChargepointCard) — only meaningful once
+    // the connected vehicle's soc_module is actually "manual"; the handler itself also
+    // guards on manual_soc_editable, so this is a secondary, not the only, gate.
+    lv_obj_set_ext_click_area(widgets->soc_label, 10);
+    lv_obj_add_event_cb(widgets->soc_label, OnSocTapped, LV_EVENT_CLICKED, widgets);
 
     widgets->mode_switch = widgets::CreateModeSwitch(card, chargepoint_id);
 
@@ -746,6 +921,25 @@ void RefreshChargepointCard(lv_obj_t* card, const openwb::ChargepointStatus& sta
         lv_label_set_text_fmt(widgets->soc_label, "SoC: %.0f%%", status.soc_percent);
     } else {
         lv_label_set_text(widgets->soc_label, "SoC: -");
+    }
+
+    widgets->soc_percent = status.soc_percent;
+    widgets->manual_soc_editable = false;
+    if (status.connected_vehicle_id_known) {
+        openwb::DiscoveredVehicle vehicles[state::AppState::kMaxDiscoveredVehicles];
+        uint8_t vehicle_count =
+            state::State().GetDiscoveredVehicles(vehicles, state::AppState::kMaxDiscoveredVehicles);
+        for (uint8_t i = 0; i < vehicle_count; ++i) {
+            if (vehicles[i].id == status.connected_vehicle_id) {
+                widgets->manual_soc_editable = vehicles[i].soc_is_manual;
+                break;
+            }
+        }
+    }
+    if (widgets->manual_soc_editable) {
+        lv_obj_add_flag(widgets->soc_label, LV_OBJ_FLAG_CLICKABLE);
+    } else {
+        lv_obj_remove_flag(widgets->soc_label, LV_OBJ_FLAG_CLICKABLE);
     }
 
     char power_buf[24];

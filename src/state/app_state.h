@@ -109,6 +109,12 @@ public:
     // Copies up to min(count, max_count) entries into `out`; returns how many were copied.
     uint8_t GetDiscoveredChargepoints(openwb::DiscoveredChargepoint* out, uint8_t max_count) const;
 
+    static constexpr uint8_t kMaxDiscoveredVehicles = 10;
+
+    // Same full-snapshot-replace pattern as SetDiscoveredChargepoints.
+    void SetDiscoveredVehicles(const openwb::DiscoveredVehicle* list, uint8_t count);
+    uint8_t GetDiscoveredVehicles(openwb::DiscoveredVehicle* out, uint8_t max_count) const;
+
 private:
 #ifdef UNIT_TEST
     mutable PortMux lock_ = 0;
@@ -134,6 +140,9 @@ private:
 
     openwb::DiscoveredChargepoint discovered_chargepoints_[kMaxDiscoveredChargepoints]{};
     uint8_t discovered_chargepoint_count_ = 0;
+
+    openwb::DiscoveredVehicle discovered_vehicles_[kMaxDiscoveredVehicles]{};
+    uint8_t discovered_vehicle_count_ = 0;
 };
 
 // Process-wide instance, shared by the net task and the UI task.

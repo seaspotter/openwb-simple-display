@@ -88,6 +88,12 @@ state::CommandResult ExecuteCommand(const CommandRequest& req) {
         case CommandType::kSetMaxPriceEco:
             openwb::mqtt::SetMaxPriceEcoCt(req.chargepoint_id, req.value);
             break;
+        case CommandType::kSetVehicle:
+            openwb::mqtt::SetVehicle(req.chargepoint_id, req.vehicle_id);
+            break;
+        case CommandType::kSetManualSoc:
+            openwb::mqtt::SetManualSoc(req.chargepoint_id, req.value);
+            break;
     }
     result.success = true;
     return result;
